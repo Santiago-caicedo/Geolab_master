@@ -177,6 +177,10 @@ class RegistroServicio(models.Model):
     # Identificador que manda la pantalla en cada "Guardar": si la respuesta se pierde y el
     # usuario reintenta, el servidor reconoce el envío y no vuelve a crear los registros.
     envio_id = models.UUIDField(null=True, blank=True, editable=False, db_index=True)
+    # Si el registro entró a la base del IVA de su factura. Se fija al facturar (los
+    # servicios normales siempre; el transporte según el interruptor) y se corrige en
+    # "Editar IVA". None = facturado antes de existir el campo (no se sabe).
+    lleva_iva = models.BooleanField(null=True, blank=True, editable=False, verbose_name='Lleva IVA')
 
     class Meta:
         ordering = ['-fecha_realizacion', '-id']
@@ -233,6 +237,17 @@ class Factura(models.Model):
     iva_transporte_facturado = models.BooleanField(
         default=False, verbose_name='IVA transporte aplicado',
         help_text='Indica si se aplicó IVA a servicios de transporte'
+    )
+    # % de IVA con que se generó (para recalcular al editar sin tomar el IVA de hoy).
+    # None = factura anterior a este campo.
+    iva_porcentaje = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True, editable=False,
+        verbose_name='% IVA aplicado'
+    )
+    modificada_en = models.DateTimeField(null=True, blank=True, editable=False, verbose_name='Última corrección')
+    modificada_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, editable=False, related_name='+', verbose_name='Corregida por'
     )
     estado = models.CharField(
         max_length=10, choices=ESTADOS, default='PENDIENTE',

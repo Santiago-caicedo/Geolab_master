@@ -145,6 +145,26 @@ def _porcentaje_iva():
     return (imp.porcentaje, True) if imp else (Decimal('0'), False)
 
 
+def _montos_factura(registros, ids_transporte_con_iva, porcentaje):
+    """
+    (subtotal, IVA, total) de una factura, redondeados a centavos.
+    Los servicios normales siempre van en la base del IVA; el transporte, solo los
+    registros cuyo pk está en `ids_transporte_con_iva`. Lo usan generar y editar IVA.
+    """
+    subtotal = sum((r.subtotal for r in registros), Decimal('0'))
+    base = sum((r.subtotal for r in registros
+                if not r.es_transporte or r.pk in ids_transporte_con_iva), Decimal('0'))
+    monto_iva = (base * (Decimal(porcentaje) / 100)).quantize(Decimal('0.01'))
+    return subtotal, monto_iva, (subtotal + monto_iva).quantize(Decimal('0.01'))
+
+
+def _marcar_lleva_iva(registros, ids_transporte_con_iva):
+    """Guarda en cada registro si entró a la base del IVA (normales: siempre)."""
+    si = [r.pk for r in registros if not r.es_transporte or r.pk in ids_transporte_con_iva]
+    RegistroServicio.objects.filter(pk__in=si).update(lleva_iva=True)
+    RegistroServicio.objects.filter(pk__in=[r.pk for r in registros if r.pk not in si]).update(lleva_iva=False)
+
+
 def _json_error(mensaje, status=400):
     return JsonResponse({'status': 'error', 'message': mensaje}, status=status)
 
@@ -1035,23 +1055,10 @@ def finalizar_factura(request):
                 return redirect(volver_a_previa)
 
             # Calcular montos
-            subtotal_completo = Decimal('0')
-            base_iva_normales = Decimal('0')
-            base_iva_transporte = Decimal('0')
-
-            for r in registros_a_facturar:
-                subtotal_completo += r.subtotal
-                if r.es_transporte:
-                    if str(r.pk) in ids_transporte_con_iva:
-                        base_iva_transporte += r.subtotal
-                else:
-                    base_iva_normales += r.subtotal
-
             iva_porcentaje, _ = _porcentaje_iva()
-
-            base_para_iva = base_iva_normales + base_iva_transporte
-            monto_iva = base_para_iva * (iva_porcentaje / 100)
-            total = subtotal_completo + monto_iva
+            con_iva = {r.pk for r in registros_a_facturar
+                       if r.es_transporte and str(r.pk) in ids_transporte_con_iva}
+            subtotal_completo, monto_iva, total = _montos_factura(registros_a_facturar, con_iva, iva_porcentaje)
 
             # Crear factura
             factura = Factura.objects.create(
@@ -1061,16 +1068,16 @@ def finalizar_factura(request):
                 fecha_fin_periodo=fecha_fin,
                 fecha_emision=timezone.localdate(),
                 subtotal=subtotal_completo,
-                monto_iva=monto_iva.quantize(Decimal('0.01')),
-                total=total.quantize(Decimal('0.01')),
-                iva_transporte_facturado=any(
-                    r.es_transporte and str(r.pk) in ids_transporte_con_iva for r in registros_a_facturar
-                ),
+                monto_iva=monto_iva,
+                total=total,
+                iva_transporte_facturado=bool(con_iva),
+                iva_porcentaje=iva_porcentaje,
                 emitida_por=request.user,
             )
 
-            # Vincular registros (solo los bloqueados)
+            # Vincular registros (solo los bloqueados) y dejar dicho cuáles entraron a la base del IVA
             RegistroServicio.objects.filter(pk__in=actuales).update(factura=factura)
+            _marcar_lleva_iva(registros_a_facturar, con_iva)
 
             # Generar PDF
             try:
@@ -1177,7 +1184,7 @@ def anular_factura(request, pk):
             ))
             return redirect('repositorio_facturas_obra', obra_pk=factura.obra_id)
 
-        factura.registros.all().update(factura=None)
+        factura.registros.all().update(factura=None, lleva_iva=None)
         factura.estado = 'ANULADA'
         factura.save(update_fields=['estado'])
         logger.info(f"Factura #{factura.pk} anulada por {request.user.username}")
@@ -1225,6 +1232,135 @@ def marcar_factura_pendiente(request, pk):
     _regenerar_pdf(factura, request)
     messages.success(request, f'Factura #{factura.pk} volvió a pendiente.')
     return redirect('repositorio_facturas_obra', obra_pk=factura.obra_id)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# CORREGIR EL IVA DEL TRANSPORTE DE UNA FACTURA YA GENERADA
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# Más viajes que esto y no se intenta deducir cuáles llevaron IVA en una factura vieja
+_MAX_TRANSPORTE_A_DEDUCIR = 14
+
+
+def _iva_guardado(factura, registros):
+    """
+    (porcentaje, ids de transporte con IVA, ¿seguro?) de una factura ya emitida.
+
+    Las facturas nuevas lo traen guardado (`iva_porcentaje` y `lleva_iva`). Las
+    anteriores a esos campos solo guardaron el monto del IVA y un sí/no de
+    "IVA en transporte": se deduce qué combinación de % y viajes da ese monto
+    exacto. Si no se encuentra, `seguro` es False y la pantalla lo avisa.
+    """
+    transporte = [r for r in registros if r.es_transporte]
+    if factura.iva_porcentaje is not None and all(r.lleva_iva is not None for r in transporte):
+        return factura.iva_porcentaje, {r.pk for r in transporte if r.lleva_iva}, True
+
+    candidatos = []
+    if factura.iva_porcentaje is not None:
+        candidatos.append(factura.iva_porcentaje)
+    base_normales = sum((r.subtotal for r in registros if not r.es_transporte), Decimal('0'))
+    if base_normales and not factura.iva_transporte_facturado:
+        candidatos.append((factura.monto_iva * 100 / base_normales).quantize(Decimal('0.01')))
+    candidatos += list(Impuesto.objects.filter(nombre__iexact='IVA').order_by('-activo', 'pk')
+                       .values_list('porcentaje', flat=True))
+
+    if factura.iva_transporte_facturado and len(transporte) <= _MAX_TRANSPORTE_A_DEDUCIR:
+        from itertools import combinations
+        combinaciones = [set(c) for n in range(1, len(transporte) + 1)
+                         for c in combinations([r.pk for r in transporte], n)]
+    elif factura.iva_transporte_facturado:
+        combinaciones = []
+    else:
+        combinaciones = [set()]
+
+    for pct in dict.fromkeys(candidatos):        # sin repetidos, en orden de confianza
+        for con_iva in combinaciones:
+            if _montos_factura(registros, con_iva, pct)[1] == factura.monto_iva:
+                return pct, con_iva, True
+
+    pct = candidatos[0] if candidatos else Decimal('0')
+    return pct, {r.pk for r in transporte if r.lleva_iva}, False
+
+
+@staff_required
+def editar_iva_factura(request, pk):
+    """
+    Marca o desmarca el IVA de cada viaje de transporte de una factura PENDIENTE,
+    recalcula IVA y total con el MISMO % con que se generó y regenera el PDF.
+    Conserva el número de la factura. Una pagada hay que devolverla a pendiente
+    primero; una anulada no se toca.
+    """
+    factura = get_object_or_404(
+        sede.facturas_de(request.ciudad_facturacion).select_related('obra', 'constructora'), pk=pk
+    )
+    volver = redirect('repositorio_facturas_obra', obra_pk=factura.obra_id)
+    if factura.estado == 'ANULADA':
+        messages.error(request, f'La factura #{factura.pk} está anulada: no se puede corregir.')
+        return volver
+    if factura.estado == 'PAGADA':
+        messages.error(request, (f'La factura #{factura.pk} está pagada. Si hay que corregir su IVA, '
+                                 'primero devuélvela a pendiente.'))
+        return volver
+
+    def cargar(qs):
+        return list(qs.select_related('tipo_servicio__categoria')
+                    .order_by('fecha_realizacion', 'tipo_servicio__clave_orden', 'pk'))
+
+    registros = cargar(factura.registros.all())
+    transporte = [r for r in registros if r.es_transporte]
+    if not transporte:
+        messages.info(request, f'La factura #{factura.pk} no tiene transporte: no hay IVA que marcar.')
+        return volver
+
+    pct, con_iva, seguro = _iva_guardado(factura, registros)
+
+    if request.method == 'POST':
+        pedidos = {int(x) for x in request.POST.getlist('transporte_con_iva') if x.isdigit()}
+        with transaction.atomic():
+            factura = get_object_or_404(
+                sede.facturas_de(request.ciudad_facturacion).select_for_update(of=('self',)), pk=pk
+            )
+            if factura.estado != 'PENDIENTE':
+                messages.error(request, f'La factura #{factura.pk} cambió de estado mientras la editabas; no se tocó.')
+                return volver
+            registros = cargar(factura.registros.select_for_update(of=('self',)))
+            transporte_ids = {r.pk for r in registros if r.es_transporte}
+            if not pedidos <= transporte_ids:
+                messages.error(request, 'Los viajes de la factura cambiaron. Revisa de nuevo.')
+                return redirect('editar_iva_factura', pk=factura.pk)
+
+            subtotal, monto_iva, total = _montos_factura(registros, pedidos, pct)
+            if pedidos == con_iva and monto_iva == factura.monto_iva:
+                messages.info(request, f'La factura #{factura.pk} no tuvo cambios.')
+                return volver
+
+            antes = factura.total
+            factura.subtotal, factura.monto_iva, factura.total = subtotal, monto_iva, total
+            factura.iva_porcentaje = pct
+            factura.iva_transporte_facturado = bool(pedidos)
+            factura.modificada_en = timezone.now()
+            factura.modificada_por = request.user
+            factura.save(update_fields=['subtotal', 'monto_iva', 'total', 'iva_porcentaje',
+                                        'iva_transporte_facturado', 'modificada_en', 'modificada_por'])
+            _marcar_lleva_iva(registros, pedidos)
+            logger.info(f'Factura #{factura.pk}: IVA de transporte corregido por {request.user.username} '
+                        f'({len(pedidos)}/{len(transporte_ids)} viajes con IVA). Total {antes} -> {total}')
+
+        _regenerar_pdf(factura, request)
+        messages.success(request, (f'Factura #{factura.pk} corregida. IVA $ {texto_precio(monto_iva)} · '
+                                   f'Total $ {texto_precio(total)} (antes $ {texto_precio(antes)}). El PDF se actualizó.'))
+        return volver
+
+    normales = [r for r in registros if not r.es_transporte]
+    return render(request, 'facturacion/editar_iva_factura.html', {
+        'factura': factura,
+        'registros_transporte': transporte,
+        'con_iva': con_iva,
+        'seguro': seguro,
+        'iva_porcentaje': pct,
+        'subtotal_normales': sum((r.subtotal for r in normales), Decimal('0')),
+        'cantidad_normales': len(normales),
+    })
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1276,7 +1412,9 @@ def repositorio_facturas_obra(request, obra_pk):
         sede.obras_de(request.ciudad_facturacion).select_related('constructora'), pk=obra_pk
     )
 
-    facturas = Factura.objects.filter(obra=obra).order_by('-fecha_emision')
+    facturas = Factura.objects.filter(obra=obra).annotate(
+        con_transporte=Count('registros', filter=Q(registros__tipo_servicio__categoria__codigo='7')),
+    ).order_by('-fecha_emision', '-pk')
 
     context = {
         'obra': obra,

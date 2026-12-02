@@ -935,6 +935,107 @@ class IntegridadFacturacionTests(TestCase):
         self.assertIn('transporte', form.errors['codigo'][0])
 
 
+class EditarIvaFacturaTests(TestCase):
+    """Corregir qué viajes de transporte llevan IVA en una factura ya generada."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.staff = UsuarioBase.objects.create_user('admin_iva', password='clave-de-prueba', es_geolab=True)
+        FuncionarioGeolab.objects.create(user=cls.staff, area='admin')
+        cls.c = Constructora.objects.create(nombre='Buc SAS', codigo='B1', ciudad='Bucaramanga')
+        cls.obra = Obra.objects.create(nombre='Obra Buc', codigo_obra='B1-1', constructora=cls.c)
+        lab = CategoriaServicio.objects.create(ciudad='Bucaramanga', codigo='1', nombre='CONCRETOS')
+        trans = CategoriaServicio.objects.create(ciudad='Bucaramanga', codigo='7', nombre='TRANSPORTE')
+        cls.srv = TipoServicio.objects.create(categoria=lab, codigo='1-1', nombre='Compresión')
+        cls.viaje = TipoServicio.objects.create(categoria=trans, codigo='7-1', nombre='Viaje')
+        Impuesto.objects.create(nombre='IVA', porcentaje='19.00')
+
+    def setUp(self):
+        self.client.login(username='admin_iva', password='clave-de-prueba')
+        session = self.client.session
+        session[SESSION_KEY] = 'Bucaramanga'
+        session.save()
+        self.pdf = mock.patch('facturacion.views._generar_pdf_factura')
+        self.pdf_mock = self.pdf.start()
+        self.addCleanup(self.pdf.stop)
+        reg = lambda srv, precio, inf: RegistroServicio.objects.create(
+            obra=self.obra, tipo_servicio=srv, fecha_realizacion='2026-09-10', cantidad=1,
+            numero_informe=inf, precio_unitario_congelado=precio, creado_por=self.staff)
+        self.lab = reg(self.srv, 1000, 'INF-1')
+        self.v1 = reg(self.viaje, 200, 'T-1')
+        self.v2 = reg(self.viaje, 300, 'T-2')
+
+    def _generar(self, con_iva=()):
+        self.client.post(reverse('finalizar_factura'), {
+            'obra_id': self.obra.pk, 'fecha_inicio': '2026-09-01', 'fecha_fin': '2026-09-30',
+            'registro_ids': [str(r.pk) for r in (self.lab, self.v1, self.v2)],
+            'transporte_con_iva': [str(r.pk) for r in con_iva],
+        })
+        return Factura.objects.get()
+
+    def _corregir(self, f, con_iva):
+        return self.client.post(reverse('editar_iva_factura', args=[f.pk]),
+                                {'transporte_con_iva': [str(r.pk) for r in con_iva]})
+
+    def test_generar_guarda_porcentaje_y_que_lleva_iva(self):
+        f = self._generar(con_iva=[self.v2])
+        self.assertEqual((f.subtotal, f.monto_iva, f.total, f.iva_porcentaje), (1500, 247, 1747, Decimal('19.00')))
+        self.lab.refresh_from_db(); self.v1.refresh_from_db(); self.v2.refresh_from_db()
+        self.assertEqual((self.lab.lleva_iva, self.v1.lleva_iva, self.v2.lleva_iva), (True, False, True))
+
+    def test_corregir_recalcula_conserva_numero_y_regenera_pdf(self):
+        f = self._generar()                                   # se olvidó marcar el transporte
+        self.assertEqual((f.monto_iva, f.total), (190, 1690))
+        r = self.client.get(reverse('editar_iva_factura', args=[f.pk]))
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.context['seguro'])
+        self.assertEqual(r.context['con_iva'], set())
+        self.pdf_mock.reset_mock()
+        r = self._corregir(f, [self.v1, self.v2])
+        self.assertRedirects(r, reverse('repositorio_facturas_obra', args=[self.obra.pk]), fetch_redirect_response=False)
+        f.refresh_from_db()
+        self.assertEqual(Factura.objects.count(), 1)
+        self.assertEqual((f.subtotal, f.monto_iva, f.total, f.iva_transporte_facturado), (1500, 285, 1785, True))
+        self.assertEqual(f.modificada_por, self.staff)
+        self.assertTrue(self.pdf_mock.called)
+        # desmarcar uno y usar el % de la factura aunque el IVA de hoy cambie
+        Impuesto.objects.update(porcentaje='5.00')
+        self._corregir(f, [self.v1])
+        f.refresh_from_db()
+        self.assertEqual((f.monto_iva, f.total), (228, 1728))
+        self.v2.refresh_from_db()
+        self.assertFalse(self.v2.lleva_iva)
+
+    def test_pagada_anulada_y_ajenos_no_se_tocan(self):
+        f = self._generar()
+        self.client.post(reverse('marcar_factura_pagada', args=[f.pk]))
+        self._corregir(f, [self.v1])
+        f.refresh_from_db()
+        self.assertEqual(f.monto_iva, 190)
+        self.client.post(reverse('marcar_factura_pendiente', args=[f.pk]))
+        self._corregir(f, [self.lab])                         # un registro que no es transporte
+        f.refresh_from_db()
+        self.assertEqual(f.monto_iva, 190)
+        self.client.post(reverse('anular_factura', args=[f.pk]))
+        self._corregir(f, [self.v1])
+        f.refresh_from_db()
+        self.assertEqual((f.estado, f.monto_iva), ('ANULADA', 190))
+        self.v1.refresh_from_db()
+        self.assertIsNone(self.v1.lleva_iva)                  # quedó libre para volver a facturar
+
+    def test_factura_vieja_deduce_los_viajes_con_iva(self):
+        f = self._generar(con_iva=[self.v2])
+        # Como quedaban antes de la migración 0006: sin % ni marca por registro
+        Factura.objects.filter(pk=f.pk).update(iva_porcentaje=None)
+        RegistroServicio.objects.filter(pk__in=[self.v1.pk, self.v2.pk]).update(lleva_iva=None)
+        r = self.client.get(reverse('editar_iva_factura', args=[f.pk]))
+        self.assertTrue(r.context['seguro'])
+        self.assertEqual(r.context['con_iva'], {self.v2.pk})
+        self.assertEqual(r.context['iva_porcentaje'], Decimal('19.00'))
+        self.assertContains(self.client.get(reverse('repositorio_facturas_obra', args=[self.obra.pk])),
+                            reverse('editar_iva_factura', args=[f.pk]))
+
+
 class GuardarPrecioObraTests(TestCase):
     """El chulito de cada fila de la lista de precios: un precio por solicitud, sin pisar a otros."""
 

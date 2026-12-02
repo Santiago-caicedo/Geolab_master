@@ -1,0 +1,160 @@
+{% extends 'base_facturacion.html' %}
+{% load l10n fx %}
+{% block title %}Corregir IVA · Factura #{{ factura.pk }}{% endblock %}
+
+{% block extra_css %}
+<style>
+.gf-obra { display: flex; flex-wrap: wrap; gap: .25rem 2rem; padding: .85rem 1rem; }
+.gf-obra .dato small { display: block; font-size: .75rem; color: var(--muted); }
+.gf-obra .dato strong { color: var(--ink); font-weight: 600; }
+.gf-transporte th:first-child, .gf-transporte td:first-child { width: 64px; }
+.gf-transporte .form-switch { margin: 0; padding-left: 2.5em; min-height: 0; }
+.gf-transporte .form-check-input { cursor: pointer; }
+.gf-transporte tr.con-iva td { background: #fffaf0; }
+.gf-cierre { display: flex; gap: 1.5rem; flex-wrap: wrap; align-items: flex-start; }
+.gf-cierre .fx-nota { flex: 1 1 260px; margin: 0; }
+.fx-totales .antes { color: var(--muted); font-weight: 400; text-decoration: line-through; margin-right: .4rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="fx">
+    <nav class="fx-migas" aria-label="Ruta">
+        <a href="{% url 'repositorio_clientes' %}">Repositorio de facturas</a>
+        <span aria-hidden="true">/</span>
+        <a href="{% url 'repositorio_obras_cliente' factura.constructora_id %}">{{ factura.constructora.nombre }}</a>
+        <span aria-hidden="true">/</span>
+        <a href="{% url 'repositorio_facturas_obra' factura.obra_id %}">{{ factura.obra.nombre }}</a>
+        <span aria-hidden="true">/</span>
+        <span>Factura #{{ factura.pk }}</span>
+    </nav>
+    <header class="fx-head">
+        <div>
+            <h1 class="fx-titulo">Corregir IVA del transporte <span class="fx-cod">#{{ factura.pk }}</span></h1>
+            <p class="fx-sub">Marque los viajes que llevan IVA. La factura conserva su número y su periodo; se recalculan el IVA y el total y se regenera el PDF.</p>
+        </div>
+    </header>
+
+    {% if not seguro %}
+    <div class="fx-aviso ambar" role="alert">
+        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+        <div>Esta factura es de antes de que el portal guardara qué viajes llevaban IVA, y no se pudo deducir del monto.
+        Revise los interruptores contra el PDF actual antes de guardar.</div>
+    </div>
+    {% endif %}
+    {% if not iva_porcentaje %}
+    <div class="fx-aviso ambar" role="alert">
+        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+        <div>Esta factura se generó <strong>sin IVA</strong> (0 %): marcar el transporte no cambia el total.
+        Si debía llevar IVA, anúlela y genérela de nuevo.</div>
+    </div>
+    {% endif %}
+
+    <form method="post">
+        {% csrf_token %}
+        <section class="fx-panel">
+            <div class="gf-obra">
+                <div class="dato"><small>Empresa</small><strong>{{ factura.constructora.nombre }}</strong></div>
+                <div class="dato"><small>Obra</small><strong>{{ factura.obra.nombre }}</strong> <span class="fx-cod">{{ factura.obra.codigo_obra }}</span></div>
+                <div class="dato"><small>Periodo</small><strong class="fx-dinero">{{ factura.fecha_inicio_periodo|date:"d/m/Y" }} → {{ factura.fecha_fin_periodo|date:"d/m/Y" }}</strong></div>
+                <div class="dato"><small>Emitida</small><strong class="fx-dinero">{{ factura.fecha_emision|date:"d/m/Y" }}</strong></div>
+                {% if factura.modificada_en %}<div class="dato"><small>Última corrección</small><strong>{{ factura.modificada_en|date:"d/m/Y H:i" }}{% if factura.modificada_por %} · {{ factura.modificada_por.get_full_name|default:factura.modificada_por.username }}{% endif %}</strong></div>{% endif %}
+            </div>
+        </section>
+
+        <section class="fx-panel gf-transporte">
+            <header class="fx-panel-head">
+                <span class="fx-ico ambar" aria-hidden="true"><i class="bi bi-truck"></i></span>
+                <h2>Transporte</h2>
+                <span class="fx-nota">Active el IVA solo en los viajes que lo llevan</span>
+            </header>
+            <div class="table-responsive">
+                <table class="fx-tabla">
+                    <thead>
+                        <tr>
+                            <th scope="col">IVA</th>
+                            <th scope="col">Fecha</th>
+                            <th scope="col">Servicio</th>
+                            <th scope="col">Informe</th>
+                            <th scope="col" class="cen">Cant.</th>
+                            <th scope="col" class="der">Precio unit.</th>
+                            <th scope="col" class="der">Subtotal</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in registros_transporte %}
+                        <tr>
+                            <td>
+                                <div class="form-check form-switch">
+                                    <input type="checkbox" role="switch" name="transporte_con_iva" value="{{ r.pk }}"
+                                           class="form-check-input chk-transporte" data-subtotal="{{ r.subtotal|unlocalize }}"
+                                           {% if r.pk in con_iva %}checked{% endif %}
+                                           aria-label="Cobrar IVA en el transporte del {{ r.fecha_realizacion|date:'d/m/Y' }}">
+                                </div>
+                            </td>
+                            <td class="fx-fecha">{{ r.fecha_realizacion|date:"d/m/Y" }}</td>
+                            <td>{{ r.tipo_servicio.nombre }}</td>
+                            <td><span class="fx-informe">{{ r.numero_informe }}</span></td>
+                            <td class="cen">{{ r.cantidad }}</td>
+                            <td class="der fx-dinero">{{ r.precio_unitario_congelado|pesos }}</td>
+                            <td class="der fx-dinero fuerte">{{ r.subtotal|pesos }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="fx-panel">
+            <div class="fx-panel-body gf-cierre">
+                <p class="fx-nota">{% if cantidad_normales == 1 %}El servicio de laboratorio ({{ subtotal_normales|pesos }}) sigue llevando IVA.{% elif cantidad_normales %}Los {{ cantidad_normales }} servicios de laboratorio ({{ subtotal_normales|pesos }}) siguen llevando IVA.{% endif %}
+                    Se usa el IVA con que se generó la factura ({{ iva_porcentaje|floatformat:"-2" }} %), no el de hoy.
+                    Si la factura ya se envió al cliente, recuerde enviarle el PDF nuevo.</p>
+                <div class="fx-totales">
+                    <dl>
+                        <dt>Subtotal</dt><dd class="fx-dinero">{{ factura.subtotal|pesos }}</dd>
+                        <dt>IVA ({{ iva_porcentaje|floatformat:"-2" }} %)</dt><dd class="fx-dinero"><span class="antes" id="iva-antes" hidden>{{ factura.monto_iva|pesos }}</span><span id="monto-iva">{{ factura.monto_iva|pesos }}</span></dd>
+                        <dt class="total">Total</dt><dd class="total fx-dinero"><span class="antes" id="total-antes" hidden>{{ factura.total|pesos }}</span><span id="total-factura">{{ factura.total|pesos }}</span></dd>
+                    </dl>
+                    <button type="submit" class="btn btn-success w-100 py-2"
+                            onclick="return confirm('¿Guardar el IVA del transporte y regenerar el PDF de la factura #{{ factura.pk }}?')">
+                        <i class="bi bi-check2" aria-hidden="true"></i> Guardar y regenerar PDF
+                    </button>
+                    <a href="{% url 'repositorio_facturas_obra' factura.obra_id %}" class="btn btn-sm btn-link w-100 mt-1">Cancelar</a>
+                </div>
+            </div>
+        </section>
+    </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Mismo cálculo que _montos_factura: IVA sobre normales + transporte marcado, redondeado a centavos.
+// Números sin formato local (|unlocalize): con es-co Django escribe "2815000,00".
+function recalcularTotal() {
+    const subtotalNormales = Number("{{ subtotal_normales|default:0|unlocalize }}");
+    const ivaPct = Number("{{ iva_porcentaje|default:0|unlocalize }}");
+    const subtotalCompleto = Number("{{ factura.subtotal|default:0|unlocalize }}");
+    const ivaAntes = Number("{{ factura.monto_iva|default:0|unlocalize }}");
+    let base = subtotalNormales;
+    document.querySelectorAll('.chk-transporte').forEach((chk) => {
+        chk.closest('tr').classList.toggle('con-iva', chk.checked);
+        if (chk.checked) base += Number(chk.dataset.subtotal) || 0;
+    });
+    const montoIVA = Math.round(base * ivaPct) / 100;
+    const pesos = (n) => {
+        const [e, d] = n.toFixed(2).split('.');
+        const miles = e.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        return '$ ' + (d === '00' ? miles : `${miles},${d}`);
+    };
+    const cambia = Math.abs(montoIVA - ivaAntes) >= 0.005;
+    document.getElementById('iva-antes').hidden = !cambia;
+    document.getElementById('total-antes').hidden = !cambia;
+    document.getElementById('monto-iva').textContent = pesos(montoIVA);
+    document.getElementById('total-factura').textContent = pesos(subtotalCompleto + montoIVA);
+}
+document.querySelectorAll('.chk-transporte').forEach((chk) => chk.addEventListener('change', recalcularTotal));
+recalcularTotal();
+</script>
+{% endblock %}

@@ -79,6 +79,7 @@ VISTAS = {
     'anular_factura': _s('repositorio'),
     'marcar_factura_pagada': _s('repositorio'),
     'marcar_factura_pendiente': _s('repositorio'),
+    'editar_iva_factura': _s('repositorio'),
     # Quien genera una factura puede bajar su PDF aunque no tenga el repositorio
     'descargar_factura_pdf': _s('repositorio', 'generar'),
     # Configuración
