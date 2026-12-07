@@ -4,7 +4,7 @@ import re
 import os
 import uuid
 
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.contrib.auth.decorators import login_required
@@ -154,7 +154,8 @@ def _montos_factura(registros, ids_transporte_con_iva, porcentaje):
     subtotal = sum((r.subtotal for r in registros), Decimal('0'))
     base = sum((r.subtotal for r in registros
                 if not r.es_transporte or r.pk in ids_transporte_con_iva), Decimal('0'))
-    monto_iva = (base * (Decimal(porcentaje) / 100)).quantize(Decimal('0.01'))
+    # Medio centavo hacia arriba, como lo muestra la pantalla (Math.round); quantize a secas redondea al par
+    monto_iva = (base * (Decimal(porcentaje) / 100)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
     return subtotal, monto_iva, (subtotal + monto_iva).quantize(Decimal('0.01'))
 
 
@@ -1360,6 +1361,198 @@ def editar_iva_factura(request, pk):
         'iva_porcentaje': pct,
         'subtotal_normales': sum((r.subtotal for r in normales), Decimal('0')),
         'cantidad_normales': len(normales),
+    })
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# EDITAR UNA FACTURA COMPLETA (solo superusuarios)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _leer_edicion_factura(post, registros, pendientes):
+    """
+    Lee el formulario de `editar_factura`. Devuelve (datos, errores):
+    datos = fechas de la factura, cambios por registro, los que se quitan, los
+    pendientes que se agregan y los transportes con IVA. No toca la base.
+    """
+    from decimal import InvalidOperation
+    errores = []
+    hoy = timezone.localdate()
+
+    def fecha(nombre, etiqueta):
+        valor = parse_date(post.get(nombre) or '')
+        if not valor:
+            errores.append(f'{etiqueta}: fecha no válida.')
+        return valor
+
+    datos = {
+        'fecha_emision': fecha('fecha_emision', 'Fecha de emisión'),
+        'fecha_inicio': fecha('fecha_inicio', 'Inicio del periodo'),
+        'fecha_fin': fecha('fecha_fin', 'Fin del periodo'),
+        'cambios': {}, 'quitar': set(), 'agregar': set(), 'con_iva': set(),
+    }
+    if datos['fecha_inicio'] and datos['fecha_fin'] and datos['fecha_inicio'] > datos['fecha_fin']:
+        errores.append('El periodo no es válido: el inicio es posterior al fin.')
+    if datos['fecha_emision'] and datos['fecha_emision'] > hoy:
+        errores.append('La fecha de emisión no puede ser futura.')
+
+    for r in registros:
+        if post.get(f'quitar_{r.pk}'):
+            datos['quitar'].add(r.pk)
+            continue
+        quien = f'{r.tipo_servicio.codigo} ({r.numero_informe})'
+        f_real = parse_date(post.get(f'fecha_{r.pk}') or '')
+        informe = (post.get(f'informe_{r.pk}') or '').strip()
+        try:
+            cantidad = int(post.get(f'cantidad_{r.pk}') or '')
+        except ValueError:
+            cantidad = 0
+        try:
+            precio = Decimal((post.get(f'precio_{r.pk}') or '').replace(',', '.')).quantize(Decimal('0.01'))
+        except InvalidOperation:
+            precio = None
+        if not f_real or f_real > hoy:
+            errores.append(f'{quien}: la fecha no es válida o es futura.')
+        if not informe or len(informe) > 100:
+            errores.append(f'{quien}: el número de informe es obligatorio (máximo 100 caracteres).')
+        if cantidad < 1 or cantidad > 2147483647:
+            errores.append(f'{quien}: la cantidad debe ser 1 o más.')
+        if precio is None or precio < 0 or precio >= Decimal('10000000000'):
+            errores.append(f'{quien}: el precio no es válido.')
+        datos['cambios'][r.pk] = (f_real, informe, cantidad, precio)
+        if r.es_transporte and post.get(f'iva_{r.pk}'):
+            datos['con_iva'].add(r.pk)
+
+    for r in pendientes:
+        if post.get(f'agregar_{r.pk}'):
+            datos['agregar'].add(r.pk)
+            if r.es_transporte and post.get(f'iva_{r.pk}'):
+                datos['con_iva'].add(r.pk)
+
+    if len(datos['quitar']) == len(registros) and not datos['agregar']:
+        errores.append('La factura no puede quedar sin servicios. Si no debe existir, anúlela.')
+    return datos, errores
+
+
+@staff_required
+def editar_factura(request, pk):
+    """
+    Edición completa de una factura ya generada. SOLO superusuarios.
+
+    Cambia fecha de emisión y periodo; fecha, informe, cantidad y precio de cada
+    servicio; el IVA de cada transporte; quita servicios (vuelven a quedar
+    pendientes de facturar, no se borran) y agrega servicios pendientes de la
+    misma obra. Conserva el número, recalcula con el % de IVA de la factura y
+    regenera el PDF. Una anulada no se edita (ya no tiene servicios).
+    """
+    if not request.user.is_superuser:
+        messages.error(request, 'Solo un superusuario puede editar una factura.')
+        return redirect(permisos.url_inicio(request.user))
+
+    ciudad = request.ciudad_facturacion
+    factura = get_object_or_404(sede.facturas_de(ciudad).select_related('obra', 'constructora'), pk=pk)
+    volver = redirect('repositorio_facturas_obra', obra_pk=factura.obra_id)
+    if factura.estado == 'ANULADA':
+        messages.error(request, f'La factura #{factura.pk} está anulada: no se puede editar.')
+        return volver
+
+    def cargar(qs):
+        return list(qs.select_related('tipo_servicio__categoria')
+                    .order_by('fecha_realizacion', 'tipo_servicio__clave_orden', 'pk'))
+
+    def pendientes_de_la_obra(bloquear=False):
+        qs = RegistroServicio.objects.filter(obra_id=factura.obra_id, factura__isnull=True)
+        return cargar(qs.select_for_update(of=('self',)) if bloquear else qs)
+
+    registros = cargar(factura.registros.all())
+    pendientes = pendientes_de_la_obra()
+    pct, con_iva, seguro = _iva_guardado(factura, registros)
+    errores = []
+
+    if request.method == 'POST':
+        vistos = {int(x) for x in request.POST.getlist('registro_ids') if x.isdigit()}
+        with transaction.atomic():
+            factura = get_object_or_404(
+                sede.facturas_de(ciudad).select_for_update(of=('self',)).select_related('obra', 'constructora'), pk=pk
+            )
+            if factura.estado == 'ANULADA':
+                messages.error(request, f'La factura #{factura.pk} se anuló mientras la editabas; no se tocó.')
+                return volver
+            registros = cargar(factura.registros.select_for_update(of=('self',)))
+            pendientes = pendientes_de_la_obra(bloquear=True)
+            if {r.pk for r in registros} != vistos:
+                messages.error(request, 'Los servicios de la factura cambiaron mientras la editabas. Revísala de nuevo.')
+                return redirect('editar_factura', pk=factura.pk)
+
+            datos, errores = _leer_edicion_factura(request.POST, registros, pendientes)
+            if not errores:
+                antes = factura.total
+                finales = []
+                for r in registros:
+                    if r.pk in datos['quitar']:
+                        continue
+                    r.fecha_realizacion, r.numero_informe, r.cantidad, r.precio_unitario_congelado = datos['cambios'][r.pk]
+                    r.save()          # recalcula el subtotal
+                    finales.append(r)
+                agregados = [r for r in pendientes if r.pk in datos['agregar']]
+                finales += agregados
+
+                RegistroServicio.objects.filter(pk__in=datos['quitar']).update(factura=None, lleva_iva=None)
+                RegistroServicio.objects.filter(pk__in=[r.pk for r in agregados]).update(factura=factura)
+                subtotal, monto_iva, total = _montos_factura(finales, datos['con_iva'], pct)
+                _marcar_lleva_iva(finales, datos['con_iva'])
+
+                factura.fecha_emision = datos['fecha_emision']
+                factura.fecha_inicio_periodo = datos['fecha_inicio']
+                factura.fecha_fin_periodo = datos['fecha_fin']
+                factura.subtotal, factura.monto_iva, factura.total = subtotal, monto_iva, total
+                factura.iva_porcentaje = pct
+                factura.iva_transporte_facturado = bool(datos['con_iva'])
+                factura.modificada_en = timezone.now()
+                factura.modificada_por = request.user
+                factura.save()
+                logger.info(
+                    f'Factura #{factura.pk} editada por {request.user.username}: {len(finales)} servicios '
+                    f'({len(datos["quitar"])} quitados, {len(agregados)} agregados). Total {antes} -> {total}'
+                )
+
+        if not errores:
+            _regenerar_pdf(factura, request)
+            messages.success(request, (f'Factura #{factura.pk} actualizada. Total $ {texto_precio(total)} '
+                                       f'(antes $ {texto_precio(antes)}). El PDF se actualizó.'))
+            return volver
+
+        # Con errores: se devuelve la pantalla con lo que la persona escribió
+        con_iva = datos['con_iva']
+        for r in registros:
+            r.quitar = r.pk in datos['quitar']
+            r.f_fecha = request.POST.get(f'fecha_{r.pk}', '')
+            r.f_informe = request.POST.get(f'informe_{r.pk}', '')
+            r.f_cantidad = request.POST.get(f'cantidad_{r.pk}', '')
+            r.f_precio = request.POST.get(f'precio_{r.pk}', '')
+        for r in pendientes:
+            r.agregar = r.pk in datos['agregar']
+
+    for r in registros:
+        if not hasattr(r, 'f_fecha'):
+            r.quitar = False
+            r.f_fecha = r.fecha_realizacion.isoformat()
+            r.f_informe = r.numero_informe
+            r.f_cantidad = r.cantidad
+            r.f_precio = f'{r.precio_unitario_congelado:.2f}'
+
+    post = request.POST if errores else {}
+    return render(request, 'facturacion/editar_factura.html', {
+        'factura': factura,
+        'registros': registros,
+        'pendientes': pendientes,
+        'con_iva': con_iva,
+        'seguro': seguro,
+        'iva_porcentaje': pct,
+        'errores': errores,
+        'f_emision': post.get('fecha_emision') or factura.fecha_emision.isoformat(),
+        'f_inicio': post.get('fecha_inicio') or factura.fecha_inicio_periodo.isoformat(),
+        'f_fin': post.get('fecha_fin') or factura.fecha_fin_periodo.isoformat(),
+        'hoy': timezone.localdate().isoformat(),
     })
 
 

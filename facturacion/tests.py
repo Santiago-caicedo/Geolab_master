@@ -1036,6 +1036,124 @@ class EditarIvaFacturaTests(TestCase):
                             reverse('editar_iva_factura', args=[f.pk]))
 
 
+class EditarFacturaTests(TestCase):
+    """Edición completa de una factura: solo superusuarios, conserva el número y recalcula todo."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.staff = UsuarioBase.objects.create_user('admin_ef', password='clave-de-prueba', es_geolab=True)
+        FuncionarioGeolab.objects.create(user=cls.staff, area='admin')
+        cls.jefe = UsuarioBase.objects.create_user('super_ef', password='clave-de-prueba', es_geolab=True, is_superuser=True)
+        FuncionarioGeolab.objects.create(user=cls.jefe, area='admin')
+        cls.c = Constructora.objects.create(nombre='Buc SAS', codigo='B1', ciudad='Bucaramanga')
+        cls.obra = Obra.objects.create(nombre='Obra Buc', codigo_obra='B1-1', constructora=cls.c)
+        lab = CategoriaServicio.objects.create(ciudad='Bucaramanga', codigo='1', nombre='CONCRETOS')
+        trans = CategoriaServicio.objects.create(ciudad='Bucaramanga', codigo='7', nombre='TRANSPORTE')
+        cls.srv = TipoServicio.objects.create(categoria=lab, codigo='1-1', nombre='Compresión')
+        cls.viaje = TipoServicio.objects.create(categoria=trans, codigo='7-1', nombre='Viaje')
+        Impuesto.objects.create(nombre='IVA', porcentaje='19.00')
+
+    def _entrar(self, usuario):
+        self.client.login(username=usuario, password='clave-de-prueba')
+        session = self.client.session
+        session[SESSION_KEY] = 'Bucaramanga'
+        session.save()
+
+    def _reg(self, srv, precio, inf, cantidad=1):
+        return RegistroServicio.objects.create(
+            obra=self.obra, tipo_servicio=srv, fecha_realizacion='2026-09-10', cantidad=cantidad,
+            numero_informe=inf, precio_unitario_congelado=precio, creado_por=self.staff)
+
+    def setUp(self):
+        self.pdf = mock.patch('facturacion.views._generar_pdf_factura')
+        self.pdf_mock = self.pdf.start()
+        self.addCleanup(self.pdf.stop)
+        self._entrar('super_ef')
+        self.lab = self._reg(self.srv, 1000, 'INF-1')
+        self.lab2 = self._reg(self.srv, 500, 'INF-2')
+        self.v1 = self._reg(self.viaje, 200, 'T-1')
+        self.client.post(reverse('finalizar_factura'), {
+            'obra_id': self.obra.pk, 'fecha_inicio': '2026-09-01', 'fecha_fin': '2026-09-30',
+            'registro_ids': [str(r.pk) for r in (self.lab, self.lab2, self.v1)],
+        })
+        self.f = Factura.objects.get()          # 1700 + IVA 285 = 1985
+        self.url = reverse('editar_factura', args=[self.f.pk])
+
+    def _datos(self, **cambios):
+        datos = {'fecha_emision': '2026-10-01', 'fecha_inicio': '2026-09-01', 'fecha_fin': '2026-09-30',
+                 'registro_ids': [str(r.pk) for r in (self.lab, self.lab2, self.v1)]}
+        for r in (self.lab, self.lab2, self.v1):
+            datos.update({f'fecha_{r.pk}': '2026-09-10', f'informe_{r.pk}': r.numero_informe,
+                          f'cantidad_{r.pk}': str(r.cantidad), f'precio_{r.pk}': str(r.precio_unitario_congelado)})
+        datos.update(cambios)
+        return datos
+
+    def test_solo_superusuario_ve_el_lapiz_y_edita(self):
+        repo = reverse('repositorio_facturas_obra', args=[self.obra.pk])
+        self.assertContains(self.client.get(repo), self.url)
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self._entrar('admin_ef')                # staff administrativo, sin superusuario
+        self.assertNotContains(self.client.get(repo), self.url)
+        self.assertEqual(self.client.get(self.url).status_code, 302)
+        self.client.post(self.url, self._datos(**{f'cantidad_{self.lab.pk}': '9'}))
+        self.f.refresh_from_db(); self.lab.refresh_from_db()
+        self.assertEqual((self.f.total, self.lab.cantidad, self.f.modificada_por), (1985, 1, None))
+
+    def test_edita_todo_y_conserva_el_numero(self):
+        extra = self._reg(self.viaje, 300, 'T-2')                  # pendiente de la obra, se agrega con IVA
+        self.pdf_mock.reset_mock()
+        r = self.client.post(self.url, self._datos(**{
+            'fecha_inicio': '2026-09-05', 'fecha_fin': '2026-10-05',
+            f'cantidad_{self.lab.pk}': '3', f'precio_{self.lab.pk}': '1200.50', f'informe_{self.lab.pk}': 'INF-1A',
+            f'fecha_{self.lab.pk}': '2026-09-12',
+            f'quitar_{self.lab2.pk}': '1',
+            f'agregar_{extra.pk}': '1', f'iva_{extra.pk}': '1',
+        }))
+        self.assertRedirects(r, reverse('repositorio_facturas_obra', args=[self.obra.pk]), fetch_redirect_response=False)
+        f = Factura.objects.get()
+        self.assertEqual(f.pk, self.f.pk)
+        # 3 x 1200,50 = 3601,50 · viaje 200 sin IVA · viaje 300 con IVA -> base 3901,50 x 19 % = 741,29 (a centavos)
+        self.assertEqual((f.subtotal, f.monto_iva, f.total), (Decimal('4101.50'), Decimal('741.29'), Decimal('4842.79')))
+        self.assertEqual((str(f.fecha_emision), str(f.fecha_inicio_periodo), str(f.fecha_fin_periodo)),
+                         ('2026-10-01', '2026-09-05', '2026-10-05'))
+        self.assertEqual((f.modificada_por, f.iva_transporte_facturado), (self.jefe, True))
+        self.lab.refresh_from_db(); self.lab2.refresh_from_db(); extra.refresh_from_db(); self.v1.refresh_from_db()
+        self.assertEqual((self.lab.numero_informe, self.lab.cantidad, self.lab.subtotal, str(self.lab.fecha_realizacion)),
+                         ('INF-1A', 3, Decimal('3601.50'), '2026-09-12'))
+        self.assertEqual((self.lab2.factura_id, self.lab2.lleva_iva), (None, None))     # quedó pendiente, no se borró
+        self.assertEqual((extra.factura_id, extra.lleva_iva, self.v1.lleva_iva), (f.pk, True, False))
+        self.assertTrue(self.pdf_mock.called)
+
+    def test_errores_no_guardan_nada(self):
+        casos = [
+            {f'cantidad_{self.lab.pk}': '0'},
+            {f'precio_{self.lab.pk}': 'abc'},
+            {f'informe_{self.lab.pk}': '  '},
+            {'fecha_inicio': '2026-10-01', 'fecha_fin': '2026-09-01'},
+            {f'quitar_{r.pk}': '1' for r in (self.lab, self.lab2, self.v1)},       # quedaría vacía
+            {'registro_ids': [str(self.lab.pk)]},                                  # pantalla desactualizada
+        ]
+        for cambios in casos:
+            self.client.post(self.url, self._datos(**dict(cambios, **{f'cantidad_{self.lab2.pk}': '7'})))
+            self.f.refresh_from_db(); self.lab2.refresh_from_db()
+            self.assertEqual((self.f.total, self.lab2.cantidad, self.f.registros.count()), (1985, 1, 3), cambios)
+        r = self.client.post(self.url, self._datos(**{f'cantidad_{self.lab.pk}': '0'}))
+        self.assertContains(r, 'No se guardó nada')
+
+    def test_pagada_se_edita_con_aviso_y_anulada_no(self):
+        self.client.post(reverse('marcar_factura_pagada', args=[self.f.pk]))
+        self.assertContains(self.client.get(self.url), 'ya no coincidirá')
+        self.client.post(self.url, self._datos(**{f'cantidad_{self.lab.pk}': '2'}))
+        self.f.refresh_from_db()
+        self.assertEqual((self.f.estado, self.f.total), ('PAGADA', 3175))               # 2700 x 1,19 - viaje sin IVA
+        self.client.post(reverse('marcar_factura_pendiente', args=[self.f.pk]))
+        self.client.post(reverse('anular_factura', args=[self.f.pk]))
+        self.assertEqual(self.client.get(self.url).status_code, 302)
+        self.client.post(self.url, self._datos(**{f'cantidad_{self.lab.pk}': '5'}))
+        self.lab.refresh_from_db()
+        self.assertEqual(self.lab.cantidad, 2)
+
+
 class GuardarPrecioObraTests(TestCase):
     """El chulito de cada fila de la lista de precios: un precio por solicitud, sin pisar a otros."""
 

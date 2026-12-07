@@ -1,0 +1,259 @@
+{% extends 'base_facturacion.html' %}
+{% load l10n fx %}
+{% block title %}Editar factura #{{ factura.pk }}{% endblock %}
+
+{% block extra_css %}
+<style>
+.ef-tabla input.form-control { font-size: .85rem; padding: .3rem .5rem; min-height: 32px; }
+.ef-tabla .c-fecha { width: 150px; } .ef-tabla .c-informe { width: 170px; }
+.ef-tabla .c-cant { width: 88px; } .ef-tabla .c-precio { width: 140px; }
+.ef-tabla .c-cant input, .ef-tabla .c-precio input { text-align: right; font-variant-numeric: tabular-nums; }
+.ef-tabla th.c-marca, .ef-tabla td.c-marca { width: 64px; text-align: center; }
+.ef-tabla .form-switch { margin: 0; padding-left: 2.5em; min-height: 0; display: inline-block; }
+.ef-tabla .form-check-input { cursor: pointer; }
+.ef-tabla tr.quitada td { background: #fff6f5; }
+.ef-tabla tr.quitada td:not(.c-marca) { opacity: .5; text-decoration: line-through; }
+.ef-tabla tr.agregada td { background: #f1faf5; }
+.ef-tabla .siempre { font-size: .78rem; color: var(--muted); }
+.ef-quitar { color: #b42318; }
+.gf-cierre { display: flex; gap: 1.5rem; flex-wrap: wrap; align-items: flex-start; }
+.gf-cierre .fx-nota { flex: 1 1 260px; margin: 0; }
+.fx-totales .antes { color: var(--muted); font-weight: 400; text-decoration: line-through; margin-right: .4rem; }
+.ef-errores ul { margin: .25rem 0 0; padding-left: 1.1rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="fx">
+    <nav class="fx-migas" aria-label="Ruta">
+        <a href="{% url 'repositorio_clientes' %}">Repositorio de facturas</a>
+        <span aria-hidden="true">/</span>
+        <a href="{% url 'repositorio_obras_cliente' factura.constructora_id %}">{{ factura.constructora.nombre }}</a>
+        <span aria-hidden="true">/</span>
+        <a href="{% url 'repositorio_facturas_obra' factura.obra_id %}">{{ factura.obra.nombre }}</a>
+        <span aria-hidden="true">/</span>
+        <span>Factura #{{ factura.pk }}</span>
+    </nav>
+    <header class="fx-head">
+        <div>
+            <h1 class="fx-titulo">Editar factura <span class="fx-cod">#{{ factura.pk }}</span></h1>
+            <p class="fx-sub">{{ factura.constructora.nombre }} · {{ factura.obra.nombre }} <span class="fx-cod">{{ factura.obra.codigo_obra }}</span>.
+                La factura conserva su número; al guardar se recalculan los totales y se regenera el PDF.</p>
+        </div>
+        <div class="fx-acciones">
+            {% if factura.estado == 'PAGADA' %}<span class="fx-estado ok">Pagada</span>{% else %}<span class="fx-estado pendiente">Pendiente de pago</span>{% endif %}
+        </div>
+    </header>
+
+    {% if errores %}
+    <div class="fx-aviso rojo ef-errores" role="alert">
+        <i class="bi bi-x-octagon-fill" aria-hidden="true"></i>
+        <div><strong>No se guardó nada.</strong> Corrija lo siguiente:
+            <ul>{% for e in errores %}<li>{{ e }}</li>{% endfor %}</ul></div>
+    </div>
+    {% endif %}
+    {% if factura.estado == 'PAGADA' %}
+    <div class="fx-aviso ambar" role="alert">
+        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+        <div>Esta factura está marcada como <strong>pagada</strong>. Si cambia el total, ya no coincidirá con lo que pagó el cliente.</div>
+    </div>
+    {% endif %}
+    {% if not seguro %}
+    <div class="fx-aviso ambar" role="alert">
+        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+        <div>Esta factura es de antes de que el portal guardara qué viajes llevaban IVA, y no se pudo deducir del monto.
+        Revise los interruptores de IVA del transporte contra el PDF actual antes de guardar.</div>
+    </div>
+    {% endif %}
+
+    <form method="post" id="ef-form">
+        {% csrf_token %}
+        {% for r in registros %}<input type="hidden" name="registro_ids" value="{{ r.pk }}">{% endfor %}
+
+        <section class="fx-panel">
+            <header class="fx-panel-head">
+                <span class="fx-ico" aria-hidden="true"><i class="bi bi-calendar3"></i></span>
+                <h2>Datos de la factura</h2>
+            </header>
+            <div class="fx-panel-body">
+                <div class="fx-campos compactos">
+                    <div class="fx-campo"><label for="ef-emision">Fecha de emisión</label>
+                        <input type="date" class="form-control" id="ef-emision" name="fecha_emision" value="{{ f_emision }}" max="{{ hoy }}" required></div>
+                    <div class="fx-campo"><label for="ef-inicio">Periodo desde</label>
+                        <input type="date" class="form-control" id="ef-inicio" name="fecha_inicio" value="{{ f_inicio }}" required></div>
+                    <div class="fx-campo"><label for="ef-fin">Periodo hasta</label>
+                        <input type="date" class="form-control" id="ef-fin" name="fecha_fin" value="{{ f_fin }}" required></div>
+                </div>
+            </div>
+        </section>
+
+        <section class="fx-panel ef-tabla">
+            <header class="fx-panel-head">
+                <span class="fx-ico" aria-hidden="true"><i class="bi bi-clipboard2-check"></i></span>
+                <h2>Servicios de la factura</h2>
+                <span class="fx-nota">Lo que quite vuelve a quedar pendiente de facturar; no se borra</span>
+            </header>
+            <div class="table-responsive">
+                <table class="fx-tabla">
+                    <thead>
+                        <tr>
+                            <th scope="col" class="c-fecha">Fecha</th>
+                            <th scope="col">Servicio</th>
+                            <th scope="col" class="c-informe">Informe</th>
+                            <th scope="col" class="c-cant der">Cant.</th>
+                            <th scope="col" class="c-precio der">Precio unit.</th>
+                            <th scope="col" class="der">Subtotal</th>
+                            <th scope="col" class="c-marca">IVA</th>
+                            <th scope="col" class="c-marca">Quitar</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in registros %}
+                        <tr class="ef-fila{% if r.quitar %} quitada{% endif %}" data-transporte="{{ r.es_transporte|yesno:'1,0' }}">
+                            <td class="c-fecha"><input type="date" class="form-control" name="fecha_{{ r.pk }}" value="{{ r.f_fecha }}" max="{{ hoy }}" required aria-label="Fecha"></td>
+                            <td><span class="fx-cod suave">{{ r.tipo_servicio.codigo }}</span> {{ r.tipo_servicio.nombre }}</td>
+                            <td class="c-informe"><input type="text" class="form-control" name="informe_{{ r.pk }}" value="{{ r.f_informe }}" maxlength="100" required aria-label="Número de informe"></td>
+                            <td class="c-cant"><input type="number" class="form-control ef-cant" name="cantidad_{{ r.pk }}" value="{{ r.f_cantidad|unlocalize }}" min="1" step="1" required aria-label="Cantidad"></td>
+                            <td class="c-precio"><input type="number" class="form-control ef-precio" name="precio_{{ r.pk }}" value="{{ r.f_precio }}" min="0" step="0.01" required aria-label="Precio unitario"></td>
+                            <td class="der fx-dinero fuerte ef-sub">{{ r.subtotal|pesos }}</td>
+                            <td class="c-marca">
+                                {% if r.es_transporte %}
+                                <div class="form-check form-switch">
+                                    <input type="checkbox" role="switch" name="iva_{{ r.pk }}" value="1" class="form-check-input ef-iva"
+                                           {% if r.pk in con_iva %}checked{% endif %} aria-label="Cobrar IVA en este transporte">
+                                </div>
+                                {% else %}<span class="siempre">Sí</span>{% endif %}
+                            </td>
+                            <td class="c-marca">
+                                <input type="checkbox" name="quitar_{{ r.pk }}" value="1" class="form-check-input ef-quitar-chk"
+                                       {% if r.quitar %}checked{% endif %} aria-label="Quitar de la factura {{ r.tipo_servicio.codigo }} {{ r.f_informe }}">
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        {% if pendientes %}
+        <section class="fx-panel ef-tabla">
+            <header class="fx-panel-head">
+                <span class="fx-ico ambar" aria-hidden="true"><i class="bi bi-plus-circle"></i></span>
+                <h2>Agregar servicios pendientes de la obra</h2>
+                <span class="fx-nota">{{ pendientes|length }} sin facturar · marque los que deben entrar a esta factura</span>
+            </header>
+            <div class="table-responsive">
+                <table class="fx-tabla">
+                    <thead>
+                        <tr>
+                            <th scope="col" class="c-marca">Agregar</th>
+                            <th scope="col">Fecha</th>
+                            <th scope="col">Servicio</th>
+                            <th scope="col">Informe</th>
+                            <th scope="col" class="cen">Cant.</th>
+                            <th scope="col" class="der">Precio unit.</th>
+                            <th scope="col" class="der">Subtotal</th>
+                            <th scope="col" class="c-marca">IVA</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in pendientes %}
+                        <tr class="ef-pend{% if r.agregar %} agregada{% endif %}" data-transporte="{{ r.es_transporte|yesno:'1,0' }}" data-subtotal="{{ r.subtotal|unlocalize }}">
+                            <td class="c-marca"><input type="checkbox" name="agregar_{{ r.pk }}" value="1" class="form-check-input ef-agregar-chk"
+                                       {% if r.agregar %}checked{% endif %} aria-label="Agregar a la factura {{ r.tipo_servicio.codigo }} {{ r.numero_informe }}"></td>
+                            <td class="fx-fecha">{{ r.fecha_realizacion|date:"d/m/Y" }}</td>
+                            <td><span class="fx-cod suave">{{ r.tipo_servicio.codigo }}</span> {{ r.tipo_servicio.nombre }}</td>
+                            <td><span class="fx-informe">{{ r.numero_informe }}</span></td>
+                            <td class="cen">{{ r.cantidad }}</td>
+                            <td class="der fx-dinero">{{ r.precio_unitario_congelado|pesos }}</td>
+                            <td class="der fx-dinero fuerte">{{ r.subtotal|pesos }}</td>
+                            <td class="c-marca">
+                                {% if r.es_transporte %}
+                                <div class="form-check form-switch">
+                                    <input type="checkbox" role="switch" name="iva_{{ r.pk }}" value="1" class="form-check-input ef-iva"
+                                           {% if r.pk in con_iva %}checked{% endif %} aria-label="Cobrar IVA en este transporte">
+                                </div>
+                                {% else %}<span class="siempre">Sí</span>{% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        {% endif %}
+
+        <section class="fx-panel">
+            <div class="fx-panel-body gf-cierre">
+                <p class="fx-nota">Se usa el IVA con que se generó la factura ({{ iva_porcentaje|floatformat:"-2" }} %), no el de hoy.
+                    Para cambiar el servicio de una línea, quítela aquí, corríjala en Histórico y vuelva a agregarla.
+                    {% if factura.modificada_en %}<br>Última edición: {{ factura.modificada_en|date:"d/m/Y H:i" }}{% if factura.modificada_por %} · {{ factura.modificada_por.get_full_name|default:factura.modificada_por.username }}{% endif %}.{% endif %}</p>
+                <div class="fx-totales">
+                    <dl>
+                        <dt>Subtotal</dt><dd class="fx-dinero"><span class="antes" id="sub-antes" hidden>{{ factura.subtotal|pesos }}</span><span id="ef-subtotal">{{ factura.subtotal|pesos }}</span></dd>
+                        <dt>IVA ({{ iva_porcentaje|floatformat:"-2" }} %)</dt><dd class="fx-dinero"><span class="antes" id="iva-antes" hidden>{{ factura.monto_iva|pesos }}</span><span id="ef-iva">{{ factura.monto_iva|pesos }}</span></dd>
+                        <dt class="total">Total</dt><dd class="total fx-dinero"><span class="antes" id="total-antes" hidden>{{ factura.total|pesos }}</span><span id="ef-total">{{ factura.total|pesos }}</span></dd>
+                    </dl>
+                    <button type="submit" class="btn btn-success w-100 py-2"
+                            onclick="return confirm('¿Guardar los cambios de la factura #{{ factura.pk }} y regenerar su PDF?')">
+                        <i class="bi bi-check2" aria-hidden="true"></i> Guardar y regenerar PDF
+                    </button>
+                    <a href="{% url 'repositorio_facturas_obra' factura.obra_id %}" class="btn btn-sm btn-link w-100 mt-1">Cancelar</a>
+                </div>
+            </div>
+        </section>
+    </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Totales en vivo: mismo cálculo que _montos_factura (IVA sobre normales + transporte marcado, a centavos).
+// Números sin formato local (|unlocalize): con es-co Django escribe "2815000,00".
+(function () {
+    const ivaPct = Number("{{ iva_porcentaje|default:0|unlocalize }}");
+    const antes = { sub: Number("{{ factura.subtotal|unlocalize }}"), iva: Number("{{ factura.monto_iva|unlocalize }}"), total: Number("{{ factura.total|unlocalize }}") };
+    const pesos = (n) => {
+        const [e, d] = n.toFixed(2).split('.');
+        const miles = e.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        return '$ ' + (d === '00' ? miles : `${miles},${d}`);
+    };
+    const pinta = (id, idAntes, valor, previo) => {
+        document.getElementById(id).textContent = pesos(valor);
+        document.getElementById(idAntes).hidden = Math.abs(valor - previo) < 0.005;
+    };
+    function recalcular() {
+        let subtotal = 0, base = 0;
+        document.querySelectorAll('tr.ef-fila').forEach((tr) => {
+            const quitada = tr.querySelector('.ef-quitar-chk').checked;
+            tr.classList.toggle('quitada', quitada);
+            // Una línea quitada no se valida ni cuenta
+            tr.querySelectorAll('input.form-control').forEach((i) => { i.required = !quitada; });
+            const sub = Math.round((Number(tr.querySelector('.ef-cant').value) || 0) * (Number(tr.querySelector('.ef-precio').value) || 0) * 100) / 100;
+            tr.querySelector('.ef-sub').textContent = pesos(sub);
+            if (quitada) return;
+            subtotal += sub;
+            const iva = tr.querySelector('.ef-iva');
+            if (tr.dataset.transporte !== '1' || (iva && iva.checked)) base += sub;
+        });
+        document.querySelectorAll('tr.ef-pend').forEach((tr) => {
+            const agregada = tr.querySelector('.ef-agregar-chk').checked;
+            tr.classList.toggle('agregada', agregada);
+            const iva = tr.querySelector('.ef-iva');
+            if (iva) iva.disabled = !agregada;
+            if (!agregada) return;
+            const sub = Number(tr.dataset.subtotal) || 0;
+            subtotal += sub;
+            if (tr.dataset.transporte !== '1' || (iva && iva.checked)) base += sub;
+        });
+        const montoIVA = Math.round(base * ivaPct) / 100;
+        pinta('ef-subtotal', 'sub-antes', subtotal, antes.sub);
+        pinta('ef-iva', 'iva-antes', montoIVA, antes.iva);
+        pinta('ef-total', 'total-antes', subtotal + montoIVA, antes.total);
+    }
+    document.getElementById('ef-form').addEventListener('input', recalcular);
+    document.getElementById('ef-form').addEventListener('change', recalcular);
+    recalcular();
+})();
+</script>
+{% endblock %}

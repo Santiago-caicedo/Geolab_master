@@ -43,7 +43,7 @@
                         <td class="fx-fecha">{{ f.fecha_emision|date:"d/m/Y" }}</td>
                         <td class="fx-fecha">{{ f.fecha_inicio_periodo|date:"d/m/Y" }} – {{ f.fecha_fin_periodo|date:"d/m/Y" }}</td>
                         <td class="der fx-dinero">{{ f.subtotal|pesos }}</td>
-                        <td class="der fx-dinero">{{ f.monto_iva|pesos }}{% if f.modificada_en %} <i class="bi bi-pencil-square text-muted" title="IVA corregido el {{ f.modificada_en|date:'d/m/Y H:i' }}" aria-label="IVA corregido"></i>{% endif %}</td>
+                        <td class="der fx-dinero">{{ f.monto_iva|pesos }}{% if f.modificada_en %} <i class="bi bi-pencil-square text-muted" title="Factura corregida el {{ f.modificada_en|date:'d/m/Y H:i' }}" aria-label="Factura corregida"></i>{% endif %}</td>
                         <td class="der fx-dinero fuerte">{{ f.total|pesos }}</td>
                         <td>
                             {% if f.estado == 'PENDIENTE' %}<span class="fx-estado pendiente">Pendiente de pago</span>
@@ -55,10 +55,13 @@
                                 {% if f.pdf_archivo %}
                                 <a href="{% url 'descargar_factura_pdf' f.pk %}" class="fx-icono" target="_blank" rel="noopener" title="Ver PDF" aria-label="Ver PDF de la factura {{ f.pk }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i></a>
                                 {% endif %}
-                                {% if f.estado == 'PENDIENTE' %}
-                                {% if f.con_transporte %}
+                                {% if f.estado == 'PENDIENTE' and f.con_transporte %}
                                 <a href="{% url 'editar_iva_factura' f.pk %}" class="fx-icono" title="Corregir IVA del transporte" aria-label="Corregir IVA del transporte de la factura {{ f.pk }}"><i class="bi bi-truck" aria-hidden="true"></i></a>
                                 {% endif %}
+                                {% if request.user.is_superuser and f.estado != 'ANULADA' %}
+                                <a href="{% url 'editar_factura' f.pk %}" class="fx-icono" title="Editar factura (solo superusuarios)" aria-label="Editar la factura {{ f.pk }}"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+                                {% endif %}
+                                {% if f.estado == 'PENDIENTE' %}
                                 <form method="post" action="{% url 'marcar_factura_pagada' f.pk %}" onsubmit="return confirm('¿Marcar la factura #{{ f.pk }} como pagada?')">
                                     {% csrf_token %}
                                     <button type="submit" class="fx-icono verde" title="Marcar pagada" aria-label="Marcar pagada la factura {{ f.pk }}"><i class="bi bi-check2-circle" aria-hidden="true"></i></button>
