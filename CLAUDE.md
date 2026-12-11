@@ -336,6 +336,7 @@ python manage.py importar_calidad   # Areas y carpetas SGC
 python manage.py cargar_usuarios_excel "USUARIOS Y CONTRASEÑAS (4).xlsx" [--aplicar]  # Residentes/remitentes/directores del Excel del lab (hojas BOG/BUC/IBA). Contraseñas TAL CUAL (excepción acordada nov-2026, sin validadores; nunca se imprimen). No toca usuarios existentes. Códigos repetidos: DESEMPATE en el comando; --obra USUARIO=CODIGO[@EMPRESA]; PENDIENTES no se cargan. El .xlsx está en .gitignore: NUNCA se versiona
 python manage.py limpiar_remisiones # Borra TODAS las remisiones (cascada). Flags: --noinput, --informes
 python manage.py marcar_notificaciones_leidas  # Marca leídas todas las notificaciones pendientes. Flags: --usuario <login>, --dry-run
+python manage.py regenerar_pdfs_facturas [--aplicar] [--factura N] [--ciudad X]  # Rehace el PDF de las facturas pendientes/pagadas con el formato actual (no toca montos ni estados; las ANULADAS no, saldrían vacías). Borra el PDF anterior del storage. Sin --aplicar solo cuenta
 python manage.py cargar_catalogo_bucaramanga  # Categorías + servicios de facturación (sede Bucaramanga, sin precios). Idempotente. Flag: --dry-run
 # Importa catálogo + precios por obra de CUALQUIER sede leyendo el Excel directamente
 # (hoja "LISTA DE PRECIO"; columnas F+ = una obra por columna, encabezado = código de obra
