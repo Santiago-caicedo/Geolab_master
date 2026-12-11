@@ -72,6 +72,13 @@
         tr:nth-child(even) {
             background: #f8fafc;
         }
+        .servicios td { vertical-align: middle; }
+        .servicios .col-cod { width: 8%; white-space: nowrap; }
+        .servicios .col-srv { width: 30%; }
+        .servicios .col-cant { width: 7%; }
+        .servicios .col-inf { width: 31%; font-size: 7.5px; line-height: 1.5; word-spacing: 2px; }
+        .servicios .col-pu, .servicios .col-sub { width: 12%; white-space: nowrap; }
+        .nota-iva { display: block; font-size: 8px; color: #64748b; }
         .text-end { text-align: right; }
         .text-center { text-align: center; }
         .fw-bold { font-weight: bold; }
@@ -150,65 +157,36 @@
         </div>
     </div>
 
-    <!-- Registros normales -->
-    {% if registros_normales %}
-    <div class="section-title">SERVICIOS DE LABORATORIO</div>
-    <table>
+    <!-- Servicios agrupados: una fila por servicio y precio, con la lista de informes -->
+    {% for seccion, grupos in secciones %}
+    {% if grupos %}
+    <div class="section-title">{{ seccion }}</div>
+    <table class="servicios">
         <thead>
             <tr>
-                <th>Fecha</th>
-                <th>Código</th>
-                <th>Servicio</th>
-                <th>Nº Informe</th>
-                <th class="text-center">Cant.</th>
-                <th class="text-end">P. Unitario</th>
-                <th class="text-end">Subtotal</th>
+                <th class="col-cod">Código</th>
+                <th class="col-srv">Servicio</th>
+                <th class="text-center col-cant">Cant.</th>
+                <th class="col-inf">Informes</th>
+                <th class="text-end col-pu">P. Unitario</th>
+                <th class="text-end col-sub">Subtotal</th>
             </tr>
         </thead>
         <tbody>
-            {% for r in registros_normales %}
+            {% for g in grupos %}
             <tr>
-                <td>{{ r.fecha_realizacion|date:"d/m/Y" }}</td>
-                <td>{{ r.tipo_servicio.codigo }}</td>
-                <td>{{ r.tipo_servicio.nombre }}</td>
-                <td>{{ r.numero_informe }}</td>
-                <td class="text-center">{{ r.cantidad|cifra }}</td>
-                <td class="text-end">{{ r.precio_unitario_congelado|pesos }}</td>
-                <td class="text-end fw-bold">{{ r.subtotal|pesos }}</td>
+                <td class="col-cod">{{ g.servicio.codigo }}</td>
+                <td class="col-srv">{{ g.servicio.nombre }}{% if hay_transporte_con_y_sin_iva and g.servicio.categoria.es_transporte %}<span class="nota-iva">{% if g.con_iva %}con IVA{% else %}sin IVA{% endif %}</span>{% endif %}</td>
+                <td class="text-center col-cant">{{ g.cantidad|cifra }}</td>
+                <td class="col-inf">{% for i in g.informes %}{{ i }}, {% endfor %}</td>
+                <td class="text-end col-pu">{{ g.precio|pesos }}</td>
+                <td class="text-end fw-bold col-sub">{{ g.subtotal|pesos }}</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
     {% endif %}
-
-    <!-- Registros transporte -->
-    {% if registros_transporte %}
-    <div class="section-title">TRANSPORTE</div>
-    <table>
-        <thead>
-            <tr>
-                <th>Fecha</th>
-                <th>Servicio</th>
-                <th>Nº Informe</th>
-                <th class="text-center">Cant.</th>
-                <th class="text-end">P. Unitario</th>
-                <th class="text-end">Subtotal</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for r in registros_transporte %}
-            <tr>
-                <td>{{ r.fecha_realizacion|date:"d/m/Y" }}</td>
-                <td>{{ r.tipo_servicio.nombre }}</td>
-                <td>{{ r.numero_informe }}</td>
-                <td class="text-center">{{ r.cantidad|cifra }}</td>
-                <td class="text-end">{{ r.precio_unitario_congelado|pesos }}</td>
-                <td class="text-end fw-bold">{{ r.subtotal|pesos }}</td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    {% endif %}
+    {% endfor %}
 
     <!-- Totales -->
     <table class="totales">

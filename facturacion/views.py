@@ -1114,6 +1114,32 @@ def _ir_a_factura(request, factura):
     return redirect(reverse('generar_factura') + f'?generada={factura.pk}')
 
 
+_INFORME_NUMERICO = re.compile(r'^\D{0,6}\d+([-/]\d+)*$')
+
+
+def _agrupar_para_pdf(registros, separar_iva=False):
+    """Una fila por servicio y precio unitario (como la factura del laboratorio): cantidad y subtotal sumados y la
+    lista de informes. Un informe con número (4060-26) va solo; uno que no lo es (REMISION 32, PERSONAL) o vacío
+    lleva la fecha. Con separar_iva, los viajes con y sin IVA van en filas distintas."""
+    grupos = {}
+    for r in sorted(registros, key=lambda r: (r.fecha_realizacion, r.pk)):
+        clave = (r.tipo_servicio_id, r.precio_unitario_congelado, bool(separar_iva and r.lleva_iva))
+        g = grupos.setdefault(clave, {
+            'servicio': r.tipo_servicio, 'precio': r.precio_unitario_congelado, 'cantidad': 0,
+            'subtotal': Decimal('0'), 'informes': [], 'con_iva': clave[2],
+        })
+        g['cantidad'] += r.cantidad
+        g['subtotal'] += r.subtotal
+        informe = (r.numero_informe or '').strip()
+        if not informe or not _INFORME_NUMERICO.match(informe):
+            fecha = r.fecha_realizacion.strftime('%Y/%m/%d') if r.fecha_realizacion else ''
+            informe = f'{informe}({fecha})' if informe else fecha
+        if informe and informe not in g['informes']:
+            g['informes'].append(informe)
+    return sorted(grupos.values(), key=lambda g: (
+        g['servicio'].categoria.clave_orden, g['servicio'].clave_orden, g['precio'], g['con_iva']))
+
+
 def _generar_pdf_factura(factura, request):
     """Genera el PDF de una factura usando WeasyPrint."""
     from weasyprint import HTML
@@ -1125,15 +1151,18 @@ def _generar_pdf_factura(factura, request):
     logo_file = os.path.join(settings.BASE_DIR, 'static', 'img', 'geolab-logo.png')
     logo_path = 'file:///' + logo_file.replace('\\', '/')
 
-    # Separar registros para el PDF
-    registros_normales = [r for r in registros if not r.es_transporte]
-    registros_transporte = [r for r in registros if r.es_transporte]
-
+    # Agrupados por servicio, laboratorio y transporte por separado. Los viajes con y sin IVA se separan solo si
+    # la factura los tiene marcados uno a uno (en facturas viejas lleva_iva puede ser None: no se adivina aquí).
+    transporte = [r for r in registros if r.es_transporte]
+    marcas = {r.lleva_iva for r in transporte}
+    separar_iva = None not in marcas and len(marcas) > 1
     context = {
         'factura': factura,
-        'registros': registros,
-        'registros_normales': registros_normales,
-        'registros_transporte': registros_transporte,
+        'secciones': [
+            ('SERVICIOS DE LABORATORIO', _agrupar_para_pdf([r for r in registros if not r.es_transporte])),
+            ('TRANSPORTE', _agrupar_para_pdf(transporte, separar_iva)),
+        ],
+        'hay_transporte_con_y_sin_iva': separar_iva,
         'logo_path': logo_path,
     }
 

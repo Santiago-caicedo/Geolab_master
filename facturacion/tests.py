@@ -1426,17 +1426,44 @@ class FormatoCifrasTests(SimpleTestCase):
     def test_pdf_de_factura(self):
         from types import SimpleNamespace as N
         from django.template.loader import render_to_string
-        r = N(fecha_realizacion=None, tipo_servicio=N(codigo='1-1', nombre='Cilindros'), numero_informe='INF 1',
-              cantidad=1200, precio_unitario_congelado=Decimal('6750.50'), subtotal=Decimal('8100600.00'))
+        g = {'servicio': N(codigo='1-1', nombre='Cilindros'), 'cantidad': 1200, 'informes': ['4060-26', '4061-26'],
+             'precio': Decimal('6750.50'), 'subtotal': Decimal('8100600.00'), 'con_iva': False}
         factura = N(pk=1, subtotal=Decimal('8100600'), monto_iva=Decimal('1539114.25'), total=Decimal('9639714.25'),
                     iva_transporte_facturado=False, fecha_inicio_periodo=None, fecha_fin_periodo=None,
                     fecha_emision=None, estado='PENDIENTE', get_estado_display=lambda: 'Pendiente',
                     constructora=N(nombre='X', nit='', codigo=''), obra=N(nombre='Y', codigo_obra=''))
         html = render_to_string('facturacion/factura_pdf.html', {
-            'factura': factura, 'registros_normales': [r], 'registros_transporte': [], 'logo_base64': ''})
-        for texto in ('$ 6.750,50', '$ 8.100.600', '$ 1.539.114,25', '$ 9.639.714,25', '1.200'):
+            'factura': factura, 'secciones': [('SERVICIOS DE LABORATORIO', [g]), ('TRANSPORTE', [])], 'logo_base64': ''})
+        for texto in ('$ 6.750,50', '$ 8.100.600', '$ 1.539.114,25', '$ 9.639.714,25', '1.200', '4060-26, 4061-26'):
             self.assertIn(texto, html)
         self.assertNotIn('8100600', html)
+        self.assertNotIn('TRANSPORTE', html)
+
+    def test_pdf_agrupa_por_servicio_y_precio(self):
+        from datetime import date
+        from types import SimpleNamespace as N
+        from facturacion.views import _agrupar_para_pdf
+        cat = N(clave_orden='001')
+        cil = N(codigo='1-1', nombre='Cilindros', clave_orden='001', categoria=cat)
+        viaje = N(codigo='7-2', nombre='Viaje', clave_orden='002', categoria=cat)
+
+        def r(pk, srv, dia, inf, cant, precio, iva=None):
+            return N(pk=pk, tipo_servicio=srv, tipo_servicio_id=srv.codigo, fecha_realizacion=date(2026, 10, dia),
+                     numero_informe=inf, cantidad=cant, precio_unitario_congelado=Decimal(precio),
+                     subtotal=Decimal(precio) * cant, lleva_iva=iva)
+        grupos = _agrupar_para_pdf([
+            r(1, cil, 5, '4061-26', 10, 5255), r(2, cil, 2, '4060-26', 3, 5255), r(3, cil, 7, '4061-26', 2, 5255),
+            r(4, cil, 9, 'INF 4070-26', 1, 6000), r(5, viaje, 2, 'REMISION 32', 1, 21020),
+            r(6, viaje, 3, '', 1, 21020)])
+        self.assertEqual(len(grupos), 3)
+        primero, otro_precio, viajes = grupos
+        self.assertEqual((primero['cantidad'], primero['subtotal']), (15, Decimal(5255 * 15)))
+        self.assertEqual(primero['informes'], ['4060-26', '4061-26'])      # por fecha y sin repetir
+        self.assertEqual(otro_precio['informes'], ['INF 4070-26'])
+        self.assertEqual(viajes['informes'], ['REMISION 32(2026/10/02)', '2026/10/03'])
+        separados = _agrupar_para_pdf([r(5, viaje, 2, 'X', 1, 21020, True), r(6, viaje, 3, 'Y', 1, 21020, False)],
+                                      separar_iva=True)
+        self.assertEqual([g['con_iva'] for g in separados], [False, True])
 
 
 class PreciosPorObraTests(TestCase):
