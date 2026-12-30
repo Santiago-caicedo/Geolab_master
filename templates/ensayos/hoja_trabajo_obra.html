@@ -171,6 +171,12 @@
         box-shadow: 0 2px 4px rgba(15, 23, 42, .25);
     }
 
+    /* Filtro "Seleccionar HOY" / "HOY + Vencidas": solo esas filas quedan a la vista */
+    .tabla-muestras.solo-hoy tbody tr:not(.fila-hoy),
+    .tabla-muestras.solo-hoy-vencidas tbody tr:not(.fila-hoy):not(.fila-vencida) {
+        display: none;
+    }
+
     /* Encabezados agrupados */
     .tabla-muestras .thead-grupo {
         background: var(--gt-primary);
@@ -651,6 +657,11 @@
                         title="Marca las de hoy y las que ya pasaron su fecha de falla">
                     <i class="bi bi-check2-square"></i>
                     Seleccionar HOY + Vencidas
+                </button>
+                <button type="button" class="btn-accion btn-accion-outline" id="btnVerTodas" hidden
+                        title="Quita el filtro y vuelve a mostrar todas las muestras de la obra">
+                    <i class="bi bi-list-ul"></i>
+                    Ver todas (<span id="conteoFiltro"></span>)
                 </button>
                 <button type="button" class="btn-accion btn-accion-outline" id="btnDeseleccionarTodas">
                     <i class="bi bi-square"></i>
@@ -1422,12 +1433,31 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
         seleccionarFilas('.fila-hoy .check-muestra');
+        filtrarTabla('solo-hoy');
     });
 
     // Boton seleccionar HOY + vencidas
     btnSeleccionarHoy.addEventListener('click', function() {
         seleccionarFilas('.fila-hoy .check-muestra, .fila-vencida .check-muestra');
+        filtrarTabla('solo-hoy-vencidas');
     });
+
+    // Filtro de la tabla: deja a la vista solo las filas de hoy (o de hoy + vencidas).
+    // Las demás se ocultan con CSS (no se tocan: siguen en la página y se guardan igual).
+    const tablaMuestras = document.getElementById('tablaMuestras');
+    const btnVerTodas = document.getElementById('btnVerTodas');
+    function filtrarTabla(modo) {
+        tablaMuestras.classList.remove('solo-hoy', 'solo-hoy-vencidas');
+        if (modo) tablaMuestras.classList.add(modo);
+        const total = tablaMuestras.querySelectorAll('tbody tr[data-pk]').length;
+        const visibles = modo === 'solo-hoy'
+            ? tablaMuestras.querySelectorAll('tbody tr.fila-hoy').length
+            : tablaMuestras.querySelectorAll('tbody tr.fila-hoy, tbody tr.fila-vencida').length;
+        document.getElementById('conteoFiltro').textContent = `viendo ${visibles} de ${total}`;
+        btnVerTodas.hidden = !modo;
+        if (modo) document.querySelector('.tabla-muestras-container').scrollTop = 0;
+    }
+    btnVerTodas.addEventListener('click', function() { filtrarTabla(null); });
 
     // Boton deseleccionar todas
     btnDeseleccionarTodas.addEventListener('click', function() {
