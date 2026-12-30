@@ -164,6 +164,28 @@ class MuestraForm(forms.ModelForm):
             }),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Sin dimensión el sistema no sabe qué espécimen es (lo calcularía como cilindro
+        # sin corrección de instrumento): no se deja enviar la remisión sin ella.
+        # No se pone el atributo HTML `required`: en celular la tabla queda oculta tras
+        # las tarjetas y el navegador bloquearía el envío sin decir por qué. La pantalla
+        # lo valida con JS (templates de remisión) y aquí queda la validación que manda.
+        campo = self.fields['dimension_especimen']
+        campo.required = True
+        campo.error_messages['required'] = 'Elija la dimensión del espécimen.'
+
+    def clean(self):
+        from ensayos.geometry import DIMENSION_ACERO_CHOICES
+        datos = super().clean()
+        tipo, dimension = datos.get('tipo_muestra'), datos.get('dimension_especimen')
+        if tipo and dimension:
+            es_acero = tipo in Muestra.TIPOS_SIN_HOJA
+            dim_acero = dimension in {clave for clave, _ in DIMENSION_ACERO_CHOICES}
+            if es_acero != dim_acero:
+                self.add_error('dimension_especimen', 'Esa dimensión no corresponde al tipo de muestra elegido.')
+        return datos
+
 
 # Formset para manejar múltiples muestras
 MuestraFormSet = inlineformset_factory(

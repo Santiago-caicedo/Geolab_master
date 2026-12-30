@@ -439,6 +439,9 @@
             {% for error in f.non_field_errors %}
                 <div>Muestra {{ forloop.parentloop.counter }}: {{ error }}</div>
             {% endfor %}
+            {% for campo in f %}{% for error in campo.errors %}
+                <div>Muestra {{ forloop.parentloop.parentloop.counter }} · {{ campo.label }}: {{ error }}</div>
+            {% endfor %}{% endfor %}
         {% endfor %}
     </div>
     {% endif %}
@@ -1007,6 +1010,43 @@
 
         // Estado inicial de las filas ya renderizadas
         document.querySelectorAll('.muestra-row').forEach(aplicar);
+
+        // ── La dimensión es obligatoria: sin ella no se envía la remisión ──
+        // (se registra antes que el manejador de "Enviando...", así el botón no queda bloqueado)
+        const formRemision = document.getElementById('remision-form');
+        if (formRemision) {
+            formRemision.addEventListener('submit', function (e) {
+                const faltan = [];
+                document.querySelectorAll('.muestra-row').forEach(function (row) {
+                    const borrar = row.querySelector('[name$="-DELETE"]');
+                    if (row.style.display === 'none') {
+                        // fila eliminada: que el servidor también la ignore
+                        if (borrar && borrar.type === 'checkbox') borrar.checked = true;
+                        return;
+                    }
+                    const dimSel = row.querySelector('[name$="-dimension_especimen"]');
+                    if (!dimSel) return;
+                    const vacia = !dimSel.value;
+                    dimSel.classList.toggle('is-invalid', vacia);
+                    if (vacia) {
+                        const num = row.querySelector('[name$="-numero_muestra"]');
+                        faltan.push((num && num.value) || '?');
+                    }
+                });
+                if (!faltan.length) return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                alert('Falta la dimensión del espécimen en la muestra No. ' + faltan.join(', ') +
+                      '.\n\nElija la dimensión para poder enviar la remisión.');
+                const primera = document.querySelector('.muestra-row select.is-invalid');
+                if (primera && primera.offsetParent !== null) primera.focus();
+            });
+            document.addEventListener('change', function (e) {
+                if (e.target && e.target.matches && e.target.matches('select[name$="-dimension_especimen"]') && e.target.value) {
+                    e.target.classList.remove('is-invalid');
+                }
+            });
+        }
     })();
 </script>
 {% endblock %}

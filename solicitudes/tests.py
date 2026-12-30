@@ -65,3 +65,49 @@ class NotificacionesTests(TestCase):
         r = self.client.get(reverse('obtener_notificaciones_recientes'))
         fechas = {n['id']: n['fecha'] for n in r.json()['notificaciones']}
         self.assertEqual(fechas[self.n_staff.pk], '01/03/2026 15:30')
+
+
+class DimensionObligatoriaTests(TestCase):
+    """Una remisión no se envía con muestras sin dimensión, ni con una dimensión que no es de su tipo."""
+
+    def _form(self, **cambios):
+        from solicitudes.forms import MuestraForm
+        datos = {'numero_muestra': 1, 'cantidad': 1, 'tipo_muestra': 'concreto', 'dimension_especimen': '6_pulg',
+                 'localizacion': 'Columna 1', 'fecha_toma': '2026-12-01', 'edad_ensayo_dias': 7, 'fc_resistencia': '21'}
+        datos.update(cambios)
+        return MuestraForm(datos)
+
+    def test_con_dimension_es_valida(self):
+        self.assertTrue(self._form().is_valid())
+        self.assertTrue(self._form(tipo_muestra='varilla', dimension_especimen='1_2_pulg').is_valid())
+
+    def test_sin_dimension_no_pasa(self):
+        f = self._form(dimension_especimen='')
+        self.assertFalse(f.is_valid())
+        self.assertEqual(f.errors['dimension_especimen'], ['Elija la dimensión del espécimen.'])
+
+    def test_dimension_que_no_es_del_tipo_no_pasa(self):
+        for tipo, dim in (('concreto', '1_2_pulg'), ('varilla', '6_pulg')):
+            f = self._form(tipo_muestra=tipo, dimension_especimen=dim)
+            self.assertFalse(f.is_valid(), (tipo, dim))
+            self.assertIn('dimension_especimen', f.errors)
+
+    def test_el_envio_del_remitente_se_rechaza_sin_dimension(self):
+        from solicitudes.models import Muestra
+        from users.models import ClienteExterno
+        c = Constructora.objects.create(codigo='BUC2', nombre='DOS', ciudad='Bucaramanga')
+        obra = Obra.objects.create(nombre='B', codigo_obra='BUC2-1', constructora=c)
+        u = UsuarioBase.objects.create_user('rem', password='x', es_cliente=True, first_name='Ana')
+        ClienteExterno.objects.create(user=u, empresa=c, rol='remitente').obras_asignadas.add(obra)
+        self.client.force_login(u)
+        datos = {'muestras-TOTAL_FORMS': 1, 'muestras-INITIAL_FORMS': 0, 'muestras-MIN_NUM_FORMS': 0,
+                 'muestras-MAX_NUM_FORMS': 1000, 'muestras-0-numero_muestra': 1, 'muestras-0-cantidad': 1,
+                 'muestras-0-tipo_muestra': 'concreto', 'muestras-0-dimension_especimen': '',
+                 'muestras-0-localizacion': 'Columna 1', 'muestras-0-fecha_toma': '2026-12-01',
+                 'muestras-0-edad_ensayo_dias': 7, 'cliente_fecha': '2026-12-01', 'cliente_estado': 'Bueno',
+                 'cliente_firma_nombre': 'Ana'}
+        r = self.client.post(reverse('crear_remision_cliente', args=[obra.pk]), datos)
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'Elija la dimensión del espécimen.')
+        self.assertFalse(Muestra.objects.exists())
+        self.assertFalse(RemisionMuestras.objects.filter(obra=obra).exists())
