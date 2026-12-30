@@ -32,7 +32,7 @@ from django.db.models import Count
 from django.utils.timezone import is_naive, make_aware
 
 from core.informes_duplicados import clave_titulo, claves_manuales
-from core.models import Informe, InformeEliminado, Obra
+from core.models import Informe, InformeEliminado, Obra, ObraEliminada
 from core.wp_fuente import FuenteDump, FuenteMySQL
 from core.wp_normalizar import (
     agrupar_por_empresa, ciudad_obra, clave_constructora, codigo_obra, misma_empresa, nombre_obra,
@@ -112,9 +112,17 @@ class Command(BaseCommand):
         grupos = defaultdict(list)          # (codigo, es_varios) -> [proyecto]
         obras_wp = []
         self.saltados = []
+        # Obras borradas a propósito desde el portal: no se vuelven a traer (ni sus informes,
+        # que quedan "sin obra"). Si eran todas las de una empresa, la empresa tampoco vuelve.
+        eliminadas = set(ObraEliminada.objects.exclude(id_wp_original__isnull=True)
+                         .values_list('id_wp_original', flat=True))
+        self.obras_eliminadas = 0
         for p in sorted(proyectos, key=lambda x: (x.fecha or _MIN, x.id)):
             if p.id in omitir:
                 self.saltados.append((p, '--omitir'))
+                continue
+            if p.id in eliminadas:
+                self.obras_eliminadas += 1
                 continue
             if p.estado != 'publish':
                 self.saltados.append((p, f'estado {p.estado}'))
@@ -330,6 +338,9 @@ class Command(BaseCommand):
             f'Obras: {st["creadas"]} creadas, {st["adoptadas"]} adoptadas del portal, '
             f'{st["actualizadas"]} actualizadas, {st["iguales"]} sin cambios.'
         ))
+        if self.obras_eliminadas:
+            self.stdout.write(f'  {self.obras_eliminadas} proyecto(s) de WordPress eliminados en el portal: no se traen '
+                              f'(ver "Obras eliminadas" en el admin).')
 
     # ─────────────────────────────────────────────────────────────────
     def _eliminar_obras_basura(self):

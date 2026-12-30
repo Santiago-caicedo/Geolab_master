@@ -16,10 +16,12 @@ urlpatterns = [
     path('empresas/<int:pk>/editar/', views.editar_constructora, name='editar_constructora'),
     path('empresas/<int:pk>/acceso/', views.suspender_acceso_constructora, name='suspender_acceso_constructora'),
     path('empresas/<int:pk>/nueva-obra/', views.crear_obra, name='crear_obra'),
+    path('empresas/<int:pk>/eliminar/', views.eliminar_constructora, name='eliminar_constructora'),
 
 
     path('obras/<int:pk>/', views.detalle_obra, name='detalle_obra'),
     path('obras/<int:pk>/editar/', views.editar_obra, name='editar_obra'),
+    path('obras/<int:pk>/eliminar/', views.eliminar_obra, name='eliminar_obra'),
     path('obras/<int:pk>/informes/', views.lista_informes_obra, name='lista_informes_obra'),
     path('obras/<int:pk>/informes/eliminar/', views.eliminar_informes, name='eliminar_informes'),
 

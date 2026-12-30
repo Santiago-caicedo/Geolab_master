@@ -83,6 +83,10 @@
                 <ul class="dropdown-menu dropdown-menu-end shadow-sm">
                     <li><a class="dropdown-item" href="{% url 'gestionar_precios_obra' obra.pk %}"><i class="bi bi-currency-dollar me-2"></i>Lista de precios</a></li>
                     <li><a class="dropdown-item" href="{% url 'editar_obra' obra.pk %}"><i class="bi bi-pencil me-2"></i>Editar obra</a></li>
+                    {% if borrado %}
+                    <li><hr class="dropdown-divider"></li>
+                    <li><button type="button" class="dropdown-item text-danger" data-bs-toggle="modal" data-bs-target="#elimModal"><i class="bi bi-trash me-2"></i>Eliminar obra</button></li>
+                    {% endif %}
                 </ul>
             </div>
         </div>
@@ -118,6 +122,10 @@
     </div>
     </section>
 
+    {% if borrado %}
+    {% url 'eliminar_obra' obra.pk as accion_eliminar %}
+    {% include "core/includes/_modal_eliminar.html" with accion=accion_eliminar que="la obra" nombre=obra.nombre codigo=obra.codigo_obra nota="Queda anotado en la bitácora de obras eliminadas, y la sincronización con WordPress no la vuelve a traer." %}
+    {% endif %}
 
     <div class="exp-grid">
         <div class="exp-col">

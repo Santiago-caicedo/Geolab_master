@@ -1,0 +1,54 @@
+{% comment %}
+Ventana "Eliminar obra / empresa" (solo superusuarios). Parámetros:
+  borrado  -> {'lineas': [...], 'bloqueo': ''} de core/eliminacion.py
+  accion   -> URL del POST
+  que      -> "la obra" / "la empresa"
+  nombre, codigo -> lo que se borra; el código hay que escribirlo para confirmar
+  nota     -> frase final (bitácora, WordPress)
+{% endcomment %}
+<div class="modal fade inf-modal" id="elimModal" tabindex="-1" aria-labelledby="elimTitulo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        {% if borrado.bloqueo %}
+        <div class="modal-content">
+            <div class="modal-body p-4">
+                <h2 class="modal-title" id="elimTitulo">No se puede eliminar {{ que }}</h2>
+                <p class="mt-2 mb-0 small">{{ borrado.bloqueo }}</p>
+            </div>
+            <div class="modal-footer border-0 pt-0 px-4 pb-4">
+                <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Entendido</button>
+            </div>
+        </div>
+        {% else %}
+        <form method="post" action="{{ accion }}" class="modal-content" id="elimForm">
+            {% csrf_token %}
+            <div class="modal-body p-4">
+                <h2 class="modal-title" id="elimTitulo">¿Eliminar {{ que }} {{ nombre }}?</h2>
+                {% if borrado.lineas %}
+                <p class="mt-2 mb-0 small">Se borra junto con todo lo que tiene:</p>
+                <ul>{% for linea in borrado.lineas %}<li>{{ linea }}</li>{% endfor %}</ul>
+                {% else %}
+                <p class="mt-2 mb-2 small">No tiene informes, remisiones ni nada más registrado.</p>
+                {% endif %}
+                <p class="mb-3 small"><strong>No se puede deshacer.</strong> {{ nota }}</p>
+                <label for="elimConfirmacion" class="form-label small mb-1">Para confirmar, escriba el código <strong>{{ codigo }}</strong></label>
+                <input type="text" name="confirmacion" id="elimConfirmacion" class="form-control form-control-sm"
+                       autocomplete="off" autocapitalize="characters" spellcheck="false" data-codigo="{{ codigo }}">
+            </div>
+            <div class="modal-footer border-0 pt-0 px-4 pb-4">
+                <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-sm btn-danger" id="elimOk" disabled>Eliminar {{ que }}</button>
+            </div>
+        </form>
+        <script>
+        (function () {
+            const campo = document.getElementById('elimConfirmacion');
+            const ok = document.getElementById('elimOk');
+            const limpio = t => (t || '').replace(/\s+/g, '').toUpperCase();
+            campo.addEventListener('input', () => { ok.disabled = limpio(campo.value) !== limpio(campo.dataset.codigo); });
+            document.getElementById('elimModal').addEventListener('shown.bs.modal', () => campo.focus());
+            document.getElementById('elimModal').addEventListener('hidden.bs.modal', () => { campo.value = ''; ok.disabled = true; });
+        })();
+        </script>
+        {% endif %}
+    </div>
+</div>

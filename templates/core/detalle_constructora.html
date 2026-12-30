@@ -93,6 +93,16 @@
                 <a href="{% url 'crear_obra' empresa.pk %}" class="btn btn-sm btn-hero-primary">
                     <i class="bi bi-plus-lg me-1"></i>Nueva obra
                 </a>
+                {% if borrado %}
+                <div class="dropdown">
+                    <button class="btn btn-sm btn-hero" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Más acciones">
+                        <i class="bi bi-three-dots"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end shadow-sm" style="font-size: .8125rem;">
+                        <li><button type="button" class="dropdown-item text-danger" data-bs-toggle="modal" data-bs-target="#elimModal"><i class="bi bi-trash me-2"></i>Eliminar empresa</button></li>
+                    </ul>
+                </div>
+                {% endif %}
             </div>
             {% endif %}
         </header>
@@ -156,6 +166,11 @@
             </form>
         </div>
     </div>
+    {% endif %}
+
+    {% if borrado %}
+    {% url 'eliminar_constructora' empresa.pk as accion_eliminar %}
+    {% include "core/includes/_modal_eliminar.html" with accion=accion_eliminar que="la empresa" nombre=empresa.nombre codigo=empresa.codigo nota="Queda anotado en la bitácora de empresas eliminadas, y la sincronización con WordPress no vuelve a traer sus obras." %}
     {% endif %}
 
     <div class="emp-grid">

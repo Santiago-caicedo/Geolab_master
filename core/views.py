@@ -266,6 +266,7 @@ def detalle_constructora(request, pk):
         'hoy': timezone.localdate(),
         'puede_suspender': request.user.is_superuser or request.user.es_admin_geolab,
         'suspendida': empresa.informes_suspendidos or empresa.remisiones_suspendidas,
+        'borrado': _resumen_borrado(request.user, empresa=empresa),
     })
 
 @login_required
@@ -349,7 +350,16 @@ def detalle_obra(request, pk):
         'ensayos_total': ensayos['total'],
         'ensayos_hechos': ensayos['hechos'],
         'ensayos_pendientes': ensayos['total'] - ensayos['hechos'],
+        'borrado': _resumen_borrado(request.user, obra=obra),
     })
+
+
+def _resumen_borrado(user, obra=None, empresa=None):
+    """Datos de la ventana "Eliminar" (solo superusuarios; None para los demás)."""
+    if not user.is_superuser:
+        return None
+    from . import eliminacion
+    return eliminacion.resumen_obra(obra) if obra is not None else eliminacion.resumen_constructora(empresa)
 
 
 
@@ -553,6 +563,69 @@ def eliminar_informes(request, pk):
     else:
         messages.success(request, f'{len(informes)} informes eliminados.')
     return redirect(volver)
+
+
+def _confirmacion_coincide(request, codigo):
+    """El borrado exige escribir el código de lo que se borra (sin importar mayúsculas ni espacios)."""
+    limpio = lambda t: ''.join((t or '').split()).upper()
+    return limpio(request.POST.get('confirmacion')) == limpio(codigo)
+
+
+@login_required
+def eliminar_obra(request, pk):
+    """
+    Borra una obra con todo lo suyo (solo superusuarios, por POST y escribiendo su código).
+    No borra obras con facturación. Reglas y bitácora en core/eliminacion.py.
+    """
+    from . import eliminacion
+
+    obra = get_object_or_404(Obra.objects.select_related('constructora'), pk=pk)
+    if request.method != 'POST':
+        return redirect('detalle_obra', pk=pk)
+    if not request.user.is_superuser:
+        messages.error(request, 'Solo un superadministrador puede eliminar obras.')
+        return redirect('detalle_obra', pk=pk)
+    if not _confirmacion_coincide(request, obra.codigo_obra):
+        messages.error(request, f'No se eliminó nada: el código escrito no coincide con {obra.codigo_obra}.')
+        return redirect('detalle_obra', pk=pk)
+
+    empresa_pk, etiqueta = obra.constructora_id, f'{obra.codigo_obra} {obra.nombre}'
+    try:
+        eliminacion.eliminar_obra(obra, request.user)
+    except eliminacion.NoSePuedeEliminar as e:
+        messages.error(request, str(e))
+        return redirect('detalle_obra', pk=pk)
+    messages.success(request, f'Obra "{etiqueta}" eliminada.')
+    return redirect('detalle_constructora', pk=empresa_pk)
+
+
+@login_required
+def eliminar_constructora(request, pk):
+    """
+    Borra una empresa con sus obras y las cuentas de sus clientes (solo superusuarios, por
+    POST y escribiendo su código). No borra empresas con facturación.
+    """
+    from . import eliminacion
+
+    empresa = get_object_or_404(Constructora, pk=pk)
+    if request.method != 'POST':
+        return redirect('detalle_constructora', pk=pk)
+    if not request.user.is_superuser:
+        messages.error(request, 'Solo un superadministrador puede eliminar empresas.')
+        return redirect('detalle_constructora', pk=pk)
+    if not _confirmacion_coincide(request, empresa.codigo):
+        messages.error(request, f'No se eliminó nada: el código escrito no coincide con {empresa.codigo}.')
+        return redirect('detalle_constructora', pk=pk)
+
+    etiqueta = f'{empresa.codigo} {empresa.nombre}'
+    try:
+        cuentas = eliminacion.eliminar_constructora(empresa, request.user)
+    except eliminacion.NoSePuedeEliminar as e:
+        messages.error(request, str(e))
+        return redirect('detalle_constructora', pk=pk)
+    extra = f' También se borraron {cuentas} cuenta{"s" if cuentas != 1 else ""} de cliente.' if cuentas else ''
+    messages.success(request, f'Empresa "{etiqueta}" eliminada.{extra}')
+    return redirect('lista_constructoras')
 
 
 def _borrar_archivos(nombres):

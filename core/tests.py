@@ -223,6 +223,17 @@ class SincronizarWordpressTests(TestCase):
         self.assertEqual(Informe.objects.get(id_wp_original=900).id_wp_adjunto, 950)
         self.assertIn('Sincronización guardada', salida)
 
+    def test_obra_eliminada_en_el_portal_no_vuelve(self):
+        from core import eliminacion
+        self._run()
+        obra = Obra.objects.get(id_wp_original=501)
+        eliminacion.eliminar_obra(obra, None)
+        salida = self._run()
+        self.assertFalse(Obra.objects.filter(id_wp_original=501).exists())
+        self.assertFalse(Informe.objects.filter(id_wp_original__in=[901, 902]).exists())
+        self.assertFalse(Constructora.objects.filter(codigo='IBA8').exists())   # era su única obra
+        self.assertIn('1 proyecto(s) de WordPress eliminados en el portal', salida)
+
     def test_galeria_adopta_la_fila_vieja_sin_adjunto(self):
         # Antes de conocer galerías el sync creaba UNA fila por post, con el código de la obra como título
         self._run('--sin-informes')
@@ -707,6 +718,127 @@ class ListaInformesObraTests(TestCase):
         self.assertTrue(Informe.objects.filter(pk=self.inf1.pk).exists())
         r = self.client.post(self._url('eliminar_informes'), {'informes': [self.inf2.pk], 'next': 'https://malo.com/'})
         self.assertRedirects(r, self._url(), fetch_redirect_response=False)
+
+
+class EliminarObraYEmpresaTests(TestCase):
+    """Borrado de obras y empresas desde el portal: solo superusuario, con código y sin facturación."""
+
+    def setUp(self):
+        from django.core.files.base import ContentFile
+        from django.test import override_settings
+        from users.models import FuncionarioGeolab
+        from solicitudes.models import Muestra, RemisionMuestras
+        from solicitudes.views import crear_hoja_trabajo_y_resultados
+        self.tmp = tempfile.TemporaryDirectory()
+        self.media = override_settings(MEDIA_ROOT=self.tmp.name)
+        self.media.enable()
+        self.empresa = Constructora.objects.create(codigo='BUC46', nombre='JAIMES', ciudad='Bucaramanga')
+        self.obra = Obra.objects.create(nombre='LA GRANJA', codigo_obra='BUC46-5', constructora=self.empresa,
+                                        id_wp_original=7001)
+        self.otra = Obra.objects.create(nombre='OIBA', codigo_obra='BUC46-7', constructora=self.empresa)
+        self.inf = Informe.objects.create(titulo='INF-0340-2026.pdf', obra=self.obra, id_wp_original=5001)
+        self.inf.archivo.save('INF-0340.pdf', ContentFile(b'%PDF-1.4'))
+        # El mismo PDF enlazado desde un informe de otra obra: no se debe borrar del storage
+        self.compartido = Informe.objects.create(titulo='INF-0341-2026.pdf', obra=self.obra)
+        self.compartido.archivo.save('INF-0341.pdf', ContentFile(b'%PDF-1.4'))
+        self.ajeno = Informe.objects.create(titulo='INF-0341-2026.pdf', obra=self.otra,
+                                            archivo=self.compartido.archivo.name)
+        rem = RemisionMuestras.objects.create(obra=self.obra, estado='completada')
+        Muestra.objects.create(remision=rem, numero_muestra=1, tipo_muestra='concreto', dimension_especimen='6_pulg',
+                               cantidad=1, edad_ensayo_dias=7, fecha_toma=timezone.localdate())
+        crear_hoja_trabajo_y_resultados(rem)
+        self.super = UsuarioBase.objects.create_superuser('root', password='x', es_geolab=True)
+        FuncionarioGeolab.objects.create(user=self.super, area='admin')
+        self.staff = UsuarioBase.objects.create_user('staff', password='x', es_geolab=True)
+        FuncionarioGeolab.objects.create(user=self.staff, area='admin')
+        self.cliente = UsuarioBase.objects.create_user('residente', password='x', es_cliente=True)
+        perfil = ClienteExterno.objects.create(user=self.cliente, empresa=self.empresa, rol='residente')
+        self.obra.residentes_asignados.add(perfil)
+
+    def tearDown(self):
+        self.media.disable()
+        self.tmp.cleanup()
+
+    def _registro_facturacion(self):
+        from facturacion.models import CategoriaServicio, RegistroServicio, TipoServicio
+        cat = CategoriaServicio.objects.create(ciudad='Bucaramanga', codigo='1', nombre='CONCRETOS')
+        srv = TipoServicio.objects.create(categoria=cat, codigo='1-1', nombre='Compresión')
+        return RegistroServicio.objects.create(obra=self.obra, tipo_servicio=srv, numero_informe='INF-1',
+                                               precio_unitario_congelado=1000)
+
+    def test_solo_el_superusuario_ve_la_opcion(self):
+        for nombre, pk in (('detalle_obra', self.obra.pk), ('detalle_constructora', self.empresa.pk)):
+            self.client.force_login(self.super)
+            r = self.client.get(reverse(nombre, args=[pk]))
+            self.assertContains(r, 'id="elimModal"', msg_prefix=nombre)
+            self.assertContains(r, '1 remisión (1 muestra)', msg_prefix=nombre)
+            self.client.force_login(self.staff)
+            r = self.client.get(reverse(nombre, args=[pk]))
+            self.assertEqual(r.status_code, 200)
+            self.assertNotContains(r, 'elimModal', msg_prefix=nombre)
+
+    def test_elimina_la_obra_con_lo_suyo_y_deja_bitacora(self):
+        from core.models import ObraEliminada
+        from django.core.files.storage import default_storage
+        from solicitudes.models import RemisionMuestras
+        propio, compartido = self.inf.archivo.name, self.compartido.archivo.name
+        self.client.force_login(self.super)
+        with self.captureOnCommitCallbacks(execute=True):
+            r = self.client.post(reverse('eliminar_obra', args=[self.obra.pk]), {'confirmacion': ' buc46-5 '})
+        self.assertRedirects(r, reverse('detalle_constructora', args=[self.empresa.pk]), fetch_redirect_response=False)
+        self.assertFalse(Obra.objects.filter(pk=self.obra.pk).exists())
+        self.assertFalse(RemisionMuestras.objects.exists())
+        self.assertFalse(default_storage.exists(propio))
+        self.assertTrue(default_storage.exists(compartido))            # lo usa un informe de otra obra
+        self.assertTrue(Informe.objects.filter(pk=self.ajeno.pk).exists())
+        self.assertTrue(UsuarioBase.objects.filter(pk=self.cliente.pk).exists())   # la cuenta no se toca
+        reg = ObraEliminada.objects.get()
+        self.assertEqual((reg.codigo_obra, reg.id_wp_original, reg.num_informes, reg.num_remisiones, reg.eliminado_por),
+                         ('BUC46-5', 7001, 2, 1, self.super))
+
+    def test_sin_codigo_correcto_get_o_sin_ser_superusuario_no_borra(self):
+        url = reverse('eliminar_obra', args=[self.obra.pk])
+        self.client.force_login(self.super)
+        self.client.post(url, {'confirmacion': 'BUC46-7'})
+        self.client.post(url, {})
+        self.client.get(url, {'confirmacion': 'BUC46-5'})
+        self.client.force_login(self.staff)
+        self.client.post(url, {'confirmacion': 'BUC46-5'})
+        self.client.post(reverse('eliminar_constructora', args=[self.empresa.pk]), {'confirmacion': 'BUC46'})
+        self.assertTrue(Obra.objects.filter(pk=self.obra.pk).exists())
+        self.assertTrue(Constructora.objects.filter(pk=self.empresa.pk).exists())
+        self.assertEqual(self.obra.informes.count(), 2)
+
+    def test_con_facturacion_no_se_elimina_ni_la_obra_ni_la_empresa(self):
+        self._registro_facturacion()
+        self.client.force_login(self.super)
+        r = self.client.get(reverse('detalle_obra', args=[self.obra.pk]))
+        self.assertContains(r, 'No se puede eliminar la obra')
+        self.assertNotContains(r, 'name="confirmacion"')
+        self.client.post(reverse('eliminar_obra', args=[self.obra.pk]), {'confirmacion': 'BUC46-5'})
+        r = self.client.get(reverse('detalle_constructora', args=[self.empresa.pk]))
+        self.assertContains(r, 'No se puede eliminar la empresa')
+        self.client.post(reverse('eliminar_constructora', args=[self.empresa.pk]), {'confirmacion': 'BUC46'})
+        self.assertTrue(Obra.objects.filter(pk=self.obra.pk).exists())
+        self.assertEqual(self.obra.informes.count(), 2)
+        self.assertTrue(UsuarioBase.objects.filter(pk=self.cliente.pk).exists())
+
+    def test_elimina_la_empresa_con_obras_y_cuentas_de_cliente(self):
+        from core.models import ConstructoraEliminada, ObraEliminada
+        from django.core.files.storage import default_storage
+        archivos = [self.inf.archivo.name, self.compartido.archivo.name]
+        self.client.force_login(self.super)
+        with self.captureOnCommitCallbacks(execute=True):
+            r = self.client.post(reverse('eliminar_constructora', args=[self.empresa.pk]), {'confirmacion': 'BUC46'})
+        self.assertRedirects(r, reverse('lista_constructoras'), fetch_redirect_response=False)
+        self.assertFalse(Constructora.objects.filter(pk=self.empresa.pk).exists())
+        self.assertFalse(Obra.objects.exists())
+        self.assertFalse(UsuarioBase.objects.filter(pk=self.cliente.pk).exists())
+        self.assertTrue(UsuarioBase.objects.filter(pk__in=[self.super.pk, self.staff.pk]).count() == 2)
+        self.assertFalse(any(default_storage.exists(a) for a in archivos))
+        reg = ConstructoraEliminada.objects.get()
+        self.assertEqual((reg.codigo, reg.num_obras, reg.usuarios), ('BUC46', 2, 'residente'))
+        self.assertEqual(ObraEliminada.objects.count(), 2)
 
 
 class ExpedienteObraTests(TestCase):

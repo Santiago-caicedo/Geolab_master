@@ -79,3 +79,53 @@ class InformeEliminado(models.Model):
 
     def __str__(self):
         return f"{self.titulo} ({self.obra_codigo}) - eliminado {self.fecha_eliminacion:%Y-%m-%d}"
+
+
+class ObraEliminada(models.Model):
+    """
+    Bitácora de cada obra borrada desde el portal (sola o al borrar su empresa).
+    sincronizar_wordpress NO vuelve a traer un proyecto cuyo id esté aquí; para
+    dejar que vuelva, se borra esta fila en el admin.
+    """
+    codigo_obra = models.CharField(max_length=50)
+    nombre = models.CharField(max_length=255)
+    constructora_codigo = models.CharField(max_length=50, blank=True)
+    constructora_nombre = models.CharField(max_length=255, blank=True)
+    ciudad = models.CharField(max_length=100, blank=True)
+    id_wp_original = models.IntegerField(null=True, blank=True, db_index=True)
+    num_informes = models.PositiveIntegerField(default=0)
+    num_remisiones = models.PositiveIntegerField(default=0)
+    eliminado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    fecha_eliminacion = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-fecha_eliminacion']
+        verbose_name = 'obra eliminada'
+        verbose_name_plural = 'obras eliminadas'
+
+    def __str__(self):
+        return f"{self.codigo_obra} {self.nombre} - eliminada {self.fecha_eliminacion:%Y-%m-%d}"
+
+
+class ConstructoraEliminada(models.Model):
+    """Bitácora de cada empresa borrada desde el portal (sus obras quedan en ObraEliminada)."""
+    codigo = models.CharField(max_length=50)
+    nombre = models.CharField(max_length=255)
+    nit = models.CharField(max_length=50, blank=True)
+    ciudad = models.CharField(max_length=100, blank=True)
+    num_obras = models.PositiveIntegerField(default=0)
+    usuarios = models.TextField(blank=True, help_text='Cuentas de cliente que se borraron con la empresa')
+    eliminado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    fecha_eliminacion = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-fecha_eliminacion']
+        verbose_name = 'empresa eliminada'
+        verbose_name_plural = 'empresas eliminadas'
+
+    def __str__(self):
+        return f"{self.codigo} {self.nombre} - eliminada {self.fecha_eliminacion:%Y-%m-%d}"
