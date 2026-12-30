@@ -39,6 +39,14 @@
                                         <span class="badge bg-success bg-opacity-10 text-success px-3 py-2">
                                             <i class="bi bi-building me-1"></i> Director
                                         </span>
+                                        {% elif cliente.rol == 'remitente' %}
+                                        <span class="badge bg-warning bg-opacity-10 text-warning px-3 py-2">
+                                            <i class="bi bi-send me-1"></i> Remitente
+                                        </span>
+                                        {% elif cliente.rol == 'residente_remitente' %}
+                                        <span class="badge bg-primary bg-opacity-10 text-primary px-3 py-2">
+                                            <i class="bi bi-person-check me-1"></i> Residente y remitente
+                                        </span>
                                         {% else %}
                                         <span class="badge bg-info bg-opacity-10 text-info px-3 py-2">
                                             <i class="bi bi-person-workspace me-1"></i> Residente
@@ -177,7 +185,7 @@
                     <div class="text-center py-5">
                         <i class="bi bi-building-x text-muted" style="font-size: 3rem;"></i>
                         <p class="text-muted mt-3 mb-0">Este usuario no tiene acceso a ninguna obra</p>
-                        {% if cliente.rol == 'residente' %}
+                        {% if cliente.rol != 'director' %}
                         <a href="{% url 'editar_usuario_cliente' cliente.pk %}" class="btn btn-outline-primary btn-sm mt-3">
                             <i class="bi bi-plus-circle me-1"></i> Asignar Obras
                         </a>

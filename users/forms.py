@@ -84,7 +84,7 @@ class ClienteExternoForm(forms.ModelForm):
             'class': 'form-check-input'
         }),
         label='Obras asignadas',
-        help_text='Selecciona las obras a las que tendra acceso (aplica para Residente y Remitente)'
+        help_text='Selecciona las obras a las que tendra acceso (aplica para Residente, Remitente y Residente y remitente)'
     )
 
     class Meta:

@@ -184,7 +184,7 @@ class Command(BaseCommand):
                        '(las vistas revisan es_geolab, no es_admin_geolab)')
 
         # Residentes: obras asignadas y que sean de su propia empresa
-        residentes = ClienteExterno.objects.filter(rol='residente', user__is_active=True)
+        residentes = ClienteExterno.objects.filter(rol__in=['residente', 'residente_remitente'], user__is_active=True)
         sin_obras = residentes.annotate(n=Count('obras_asignadas')).filter(n=0)
         self.revisar(sin_obras.count(), '{n} residentes activos sin obras asignadas (no ven nada)',
                      sin_obras.values_list('user__username', flat=True))

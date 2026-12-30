@@ -224,6 +224,17 @@
                                                 </div>
                                             </div>
                                         </div>
+                                        <div class="col-12 mt-3 pt-3 border-top">
+                                            <div class="d-flex align-items-start">
+                                                <i class="bi bi-person-check text-primary me-2 mt-1"></i>
+                                                <div>
+                                                    <strong>Residente y remitente</strong>
+                                                    <p class="mb-0 small text-muted">
+                                                        Las dos cosas: ve los informes <strong>y</strong> envía remisiones, solo de las obras que se le marquen
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -302,6 +313,10 @@
                             <i class="bi bi-check-circle text-success me-2"></i>
                             Los <strong>Remitentes</strong> solo pueden crear remisiones (sin ver informes)
                         </li>
+                        <li class="mb-2">
+                            <i class="bi bi-check-circle text-success me-2"></i>
+                            <strong>Residente y remitente</strong> junta los dos: informes y remisiones de las obras asignadas
+                        </li>
                         <li>
                             <i class="bi bi-check-circle text-success me-2"></i>
                             Puedes desactivar un usuario sin eliminarlo para revocar su acceso temporalmente
@@ -349,6 +364,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const rolSelect = document.querySelector('select[name="rol"]');
+    const ROLES_CON_OBRAS = ['residente', 'remitente', 'residente_remitente'];
     const obrasContainer = document.getElementById('obras-container');
     const obrasList = document.getElementById('obras-list');
 
@@ -431,8 +447,8 @@ document.addEventListener('DOMContentLoaded', function() {
         empresaResults.style.display = 'none';
         selectedIndex = -1;
 
-        // Cargar obras si es residente o remitente
-        if (rolSelect.value === 'residente' || rolSelect.value === 'remitente') {
+        // Cargar obras si el rol lleva obras asignadas
+        if (ROLES_CON_OBRAS.includes(rolSelect.value)) {
             cargarObras(id);
         }
     }
@@ -503,8 +519,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // ========== MOSTRAR/OCULTAR OBRAS ==========
     function toggleObrasVisibility() {
-        // Mostrar obras para Residente y Remitente (ambos necesitan asignación)
-        if (rolSelect.value === 'residente' || rolSelect.value === 'remitente') {
+        // Mostrar obras para los roles que necesitan asignación
+        if (ROLES_CON_OBRAS.includes(rolSelect.value)) {
             obrasContainer.style.display = 'block';
             // Cargar obras si ya hay empresa seleccionada
             if (empresaId.value) {

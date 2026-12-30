@@ -36,13 +36,15 @@ ROLES = [
         'Todas las obras de su empresa: informes y remisiones.', 'buildings'),
     Rol('residente', 'cliente', 'Residente', 'Solo las obras que se le asignen.', 'person-workspace'),
     Rol('remitente', 'cliente', 'Remitente', 'Solo crear remisiones de las obras asignadas.', 'send'),
+    Rol('residente_remitente', 'cliente', 'Residente y remitente',
+        'Ve los informes y envía remisiones de las obras que se le asignen.', 'person-check'),
 ]
 
 POR_CLAVE = {r.clave: r for r in ROLES}
 GEOLAB = [r for r in ROLES if r.familia == 'geolab']
 CLIENTE = [r for r in ROLES if r.familia == 'cliente']
 TODO_EL_PORTAL = {'admin', 'lab', 'recepcion'}
-CON_OBRAS = {'residente', 'remitente'}
+CON_OBRAS = {'residente', 'remitente', 'residente_remitente'}
 FAMILIAS = {'geolab': 'Geolab', 'cliente': 'Clientes'}
 
 

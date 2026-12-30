@@ -1164,6 +1164,32 @@ class PortalClienteTests(TestCase):
         self.assertIn('CEREZOS', html)
         self.assertNotIn('AJENA', html)
 
+    def test_residente_y_remitente_ve_informes_y_envia_remisiones(self):
+        from users.models import ClienteExterno
+        mixto = UsuarioBase.objects.create_user('mixto1', password='x', es_cliente=True)
+        ClienteExterno.objects.create(user=mixto, empresa=self.mia.constructora,
+                                      rol='residente_remitente').obras_asignadas.add(self.mia)
+        self.client.force_login(mixto)
+        # entra al portal del cliente (informes), con las remisiones en el menú
+        r = self.client.get(reverse('home'))
+        self.assertTemplateUsed(r, 'core/home_client.html')
+        html = r.content.decode()
+        self.assertIn('INF 4879-2026', html)
+        self.assertNotIn('CEREZOS', html)
+        self.assertIn(reverse('mis_remisiones_remitente'), html)
+        self.assertIn(reverse('crear_remision_cliente', args=[self.mia.pk]), html)
+        self.assertIn('Residente y remitente', html)
+        # informes y remisiones solo de la obra asignada
+        self.assertEqual(self.client.get(reverse('lista_informes_obra', args=[self.mia.pk])).status_code, 200)
+        self.assertEqual(self.client.get(reverse('lista_informes_obra', args=[self.vecina.pk])).status_code, 302)
+        self.assertEqual(self.client.get(reverse('dashboard_remitente')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('mis_remisiones_remitente')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('crear_remision_cliente', args=[self.mia.pk])).status_code, 200)
+        self.assertEqual(self.client.get(reverse('crear_remision_cliente', args=[self.vecina.pk])).status_code, 302)
+        # el residente simple no tiene las remisiones en su menú
+        self.client.force_login(self.res)
+        self.assertNotIn(reverse('mis_remisiones_remitente'), self.client.get(reverse('home')).content.decode())
+
     def test_ruta_vieja_redirige(self):
         self.client.force_login(self.res)
         r = self.client.get(reverse('informes_obra_cliente', args=[self.mia.pk]))
@@ -1227,6 +1253,20 @@ class SuspensionAccesoTests(TestCase):
         self.assertFalse(self.empresa.informes_suspendidos or self.empresa.remisiones_suspendidas)
         self.client.force_login(self.rem)
         self.assertNotEqual(self.client.get(reverse('home')).status_code, 403)
+
+    def test_residente_y_remitente_cae_con_cualquiera_de_las_dos(self):
+        from users.models import ClienteExterno
+        mixto = UsuarioBase.objects.create_user('mixto', password='x', es_cliente=True)
+        ClienteExterno.objects.create(user=mixto, empresa=self.empresa, rol='residente_remitente').obras_asignadas.add(self.obra)
+        for marca in ({'informes': '1'}, {'remisiones': '1'}):
+            self._suspender(self.admin, **marca)
+            self.client.force_login(mixto)
+            self.assertEqual(self.client.get(reverse('home')).status_code, 403, marca)
+            self.assertEqual(self.client.get(reverse('dashboard_remitente')).status_code, 403, marca)
+            self.client.logout()
+        self._suspender(self.admin)
+        self.client.force_login(mixto)
+        self.assertEqual(self.client.get(reverse('home')).status_code, 200)
 
     def test_solo_staff_administrativo_suspende(self):
         self._suspender(self.tecnico, informes='1')

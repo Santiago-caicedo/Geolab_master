@@ -9,13 +9,23 @@
 
         <div class="sb-cli-empresa">
             <div class="nombre" title="{{ perfil.empresa.nombre }}">{{ perfil.empresa.nombre }}</div>
-            <div class="rol">{% if perfil.rol == 'director' %}Director: ve todas las obras{% else %}Residente{% endif %}</div>
+            <div class="rol">{% if perfil.rol == 'director' %}Director: ve todas las obras{% elif perfil.envia_remisiones %}Residente y remitente{% else %}Residente{% endif %}</div>
         </div>
 
         <div class="nav-section">Portal</div>
         <a href="{% url 'home' %}" class="nav-link {% if url == 'home' or url == 'lista_informes' %}active{% endif %}">
             <i class="bi bi-house-door"></i> Inicio
         </a>
+
+        {% if perfil.envia_remisiones %}
+        <div class="nav-section">Remisiones</div>
+        <a href="{% url 'dashboard_remitente' %}" class="nav-link {% if url == 'dashboard_remitente' or url == 'crear_remision_cliente' %}active{% endif %}">
+            <i class="bi bi-send"></i> Enviar remisión
+        </a>
+        <a href="{% url 'mis_remisiones_remitente' %}" class="nav-link {% if url == 'mis_remisiones_remitente' or url == 'detalle_remision_remitente' %}active{% endif %}">
+            <i class="bi bi-file-earmark-text"></i> Mis remisiones
+        </a>
+        {% endif %}
 
         <div class="nav-section">{% if perfil.rol == 'director' %}Obras{% else %}Mis obras{% endif %}</div>
         {% for obra in perfil.obras_accesibles %}

@@ -107,6 +107,7 @@
                         <option value="director" {% if rol_filtro == 'director' %}selected{% endif %}>Director</option>
                         <option value="residente" {% if rol_filtro == 'residente' %}selected{% endif %}>Residente</option>
                         <option value="remitente" {% if rol_filtro == 'remitente' %}selected{% endif %}>Remitente</option>
+                        <option value="residente_remitente" {% if rol_filtro == 'residente_remitente' %}selected{% endif %}>Residente y remitente</option>
                     </select>
                 </div>
                 <div class="col-md-3">
@@ -178,6 +179,10 @@
                                 {% elif cliente.rol == 'remitente' %}
                                 <span class="badge bg-warning bg-opacity-10 text-warning px-3 py-2">
                                     <i class="bi bi-send me-1"></i> Remitente
+                                </span>
+                                {% elif cliente.rol == 'residente_remitente' %}
+                                <span class="badge bg-primary bg-opacity-10 text-primary px-3 py-2">
+                                    <i class="bi bi-person-check me-1"></i> Residente y remitente
                                 </span>
                                 {% else %}
                                 <span class="badge bg-info bg-opacity-10 text-info px-3 py-2">

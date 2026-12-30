@@ -54,11 +54,18 @@
                 </div>
                 {% endif %}
             </div>
-            {% if una_obra %}
+            {% if una_obra or perfil.envia_remisiones %}
             <div class="inf-actions">
+                {% if perfil.envia_remisiones %}
+                <a href="{% if una_obra %}{% url 'crear_remision_cliente' una_obra.pk %}{% else %}{% url 'dashboard_remitente' %}{% endif %}" class="btn btn-sm btn-hero">
+                    <i class="bi bi-send me-1"></i>Enviar remisión
+                </a>
+                {% endif %}
+                {% if una_obra %}
                 <a href="{% url 'lista_informes_obra' una_obra.pk %}" class="btn btn-sm btn-hero-primary">
                     <i class="bi bi-file-earmark-text me-1"></i>Ver todos los informes
                 </a>
+                {% endif %}
             </div>
             {% endif %}
         </header>

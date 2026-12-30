@@ -150,6 +150,20 @@ class CrearCadaRolTests(PanelBase):
                          (self.marval, 'director', 'Gerente'))
         self.assertFalse(FuncionarioGeolab.objects.filter(user=u).exists())
 
+    def test_residente_y_remitente_con_obras(self):
+        u = self.crear('residente_remitente', empresa=self.marval.pk, obras=[self.obra1.pk])
+        perfil = u.perfil_cliente
+        self.assertEqual((perfil.rol, perfil.envia_remisiones, u.es_remitente), ('residente_remitente', True, False))
+        self.assertEqual(list(perfil.obras_asignadas.all()), [self.obra1])
+        # y por el formulario de clientes (/usuarios/nuevo/)
+        r = self.client.post(reverse('crear_usuario_cliente'), {
+            'username': 'mixto2', 'email': 'mixto2@correo.com', 'first_name': 'Ana', 'last_name': 'Ruiz',
+            'password': CLAVE, 'password_confirm': CLAVE, 'empresa': self.marval.pk,
+            'rol': 'residente_remitente', 'obras_asignadas': [self.obra1.pk]})
+        self.assertEqual(r.status_code, 302, getattr(r, 'context', None) and r.context['form'].errors)
+        otro = UsuarioBase.objects.get(username='mixto2').perfil_cliente
+        self.assertEqual((otro.rol, list(otro.obras_asignadas.all())), ('residente_remitente', [self.obra1]))
+
     def test_residente_con_obras(self):
         u = self.crear('residente', empresa=self.marval.pk, obras=[self.obra1.pk])
         self.assertEqual(list(u.perfil_cliente.obras_asignadas.all()), [self.obra1])

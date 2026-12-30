@@ -147,8 +147,16 @@ Obra 1:N RegistroServicio N:1 Factura
 | Director | `es_cliente=True`, `rol='director'` | Todas obras de su empresa |
 | Residente | `es_cliente=True`, `rol='residente'` | Solo obras asignadas |
 | Remitente | `es_cliente=True`, `rol='remitente'` | Solo crear remisiones |
+| Residente y remitente | `es_cliente=True`, `rol='residente_remitente'` | Informes y remisiones, solo de sus obras asignadas |
 
 **Properties en UsuarioBase:** `es_tecnico_laboratorio`, `es_admin_geolab`, `es_remitente`, `es_coordinador_calidad`, `es_usuario_calidad`, `es_confinado_a_calidad`, `es_admin_sgc`
+
+**Residente y remitente** (`residente_remitente`, migración `users.0009`): agrupa los dos roles. Entra al portal del
+cliente (`home_client`, `sidebar_client`) y además tiene en el menú "Enviar remisión" (`dashboard_remitente`) y "Mis
+remisiones". `es_remitente` sigue siendo SOLO el remitente puro (decide el panel y sidebar de remitente);
+`ClienteExterno.envia_remisiones` = remitente o residente-remitente. Lleva obras asignadas (`roles.CON_OBRAS`), se crea
+en `/usuarios/nuevo/` y en el panel. En la suspensión comercial cae con cualquiera de las dos marcas (informes o
+remisiones).
 
 ### Panel de usuarios (`/usuarios/panel/`, solo superusuarios)
 

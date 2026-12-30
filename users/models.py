@@ -40,6 +40,9 @@ class Constructora(models.Model):
         """¿Está suspendido el acceso de un usuario con este rol de ClienteExterno?"""
         if rol == 'remitente':
             return self.remisiones_suspendidas
+        if rol == 'residente_remitente':
+            # Hace las dos cosas: cualquiera de las dos suspensiones le cierra el portal
+            return self.informes_suspendidos or self.remisiones_suspendidas
         return self.informes_suspendidos   # director y residente ven informes
 
     def save(self, *args, **kwargs):
@@ -146,7 +149,12 @@ class ClienteExterno(models.Model):
         ('director', 'Director (Ve toda la constructora)'),
         ('residente', 'Residente (Ve solo obras asignadas)'),
         ('remitente', 'Remitente (Solo crea remisiones)'),
+        # Agrupa los dos anteriores; es_remitente sigue siendo solo el remitente puro
+        ('residente_remitente', 'Residente y remitente (Ve informes y envía remisiones de sus obras)'),
     ]
+    # Roles que tienen las pantallas de remisiones en su menú
+    ROLES_QUE_REMITEN = ('remitente', 'residente_remitente')
+
     user = models.OneToOneField(UsuarioBase, on_delete=models.CASCADE, related_name='perfil_cliente')
     
     # Vinculamos a la persona con la Empresa (Marval)
@@ -161,6 +169,11 @@ class ClienteExterno(models.Model):
 
     def __str__(self):
         return f"[{self.empresa.nombre}] {self.user.get_full_name()} ({self.rol})"
+
+    @property
+    def envia_remisiones(self):
+        """Remitente o residente-remitente: su menú trae 'Enviar remisión' y 'Mis remisiones'."""
+        return self.rol in self.ROLES_QUE_REMITEN
 
     @property
     def obras_accesibles(self):
