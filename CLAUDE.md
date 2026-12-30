@@ -65,7 +65,7 @@ geolab_master/
 ### solicitudes
 - **RemisionMuestras**: Formato F-GC-05 (obra FK, orden_trabajo, estado, firmante_*, cadena custodia)
 - **Muestra**: Detalle de cada muestra en la remisión
-  - `dimension_especimen`: Select predefinido. Concreto: 3_pulg, 4_pulg, 6_pulg, 50_mm, 15x15_cm. Acero (varilla/malla): 1_4_pulg, 3_8_pulg, 1_2_pulg, 5_8_pulg, 3_4_pulg, 7_8_pulg, 1_pulg, 1_1_4_pulg. El front muestra el subconjunto según el tipo (JS en los 2 forms de remisión).
+  - `dimension_especimen`: **obligatoria para enviar la remisión** (`MuestraForm`: requerida y coherente con el tipo, acero ↔ diámetros de acero; el modelo sigue con `blank=True` por los datos viejos). Sin atributo HTML `required` (en celular la tabla queda oculta tras las tarjetas): la pantalla valida con JS en los 2 forms de remisión. Select predefinido. Concreto: 3_pulg, 4_pulg, 6_pulg, 50_mm, 15x15_cm. Acero (varilla/malla): 1_4_pulg, 3_8_pulg, 1_2_pulg, 5_8_pulg, 3_4_pulg, 7_8_pulg, 1_pulg, 1_1_4_pulg. El front muestra el subconjunto según el tipo (JS en los 2 forms de remisión).
   - `geometria`: Campo auto-calculado (cilindro/cubo/prisma/acero) derivado de dimension_especimen
   - `tipo_muestra`: concreto, grouting, mortero, muretes, bloques, vigas, varilla, malla_elec
   - `TIPOS_SIN_HOJA = ('varilla', 'malla_elec')`: estos tipos (acero) se almacenan en la remisión pero NO generan HojaTrabajo/ResultadoMuestra (ver `crear_hoja_trabajo_y_resultados`). En remisión mixta, solo el concreto va a la hoja.
@@ -231,6 +231,15 @@ automáticamente su fila de permisos sobre ella. La matriz de accesos por área
 ## Sistema de Macros de Cálculo por Geometría
 
 El sistema rutea automáticamente a diferentes macros de cálculo según la geometría del espécimen. La geometría se deriva del campo `dimension_especimen` seleccionado en la remisión.
+
+> **Solo cilindros activos (2026-12-30):** el sistema se está probando solo con cilindros.
+> `ensayos.geometry.GEOMETRIAS_ACTIVAS = ('cilindro',)` es el interruptor: `Muestra.va_a_hoja_trabajo`
+> (tipo no-acero Y geometría activa) decide qué muestras generan HojaTrabajo/ResultadoMuestra en
+> `crear_hoja_trabajo_y_resultados` y en `sincronizar_hojas`. Cubos (50 mm) y vigas (15×15) se guardan
+> en la remisión, como el acero, y no pasa nada más con ellos. Sus macros, columnas y JS siguen en el
+> código, sin tocar. Para reactivar: agregar la geometría a `GEOMETRIAS_ACTIVAS` y correr
+> `sincronizar_hojas`. Los resultados de cubos/vigas creados antes siguen en sus hojas (`estado_sistema`
+> los cuenta). Pruebas: `ensayos.tests.SoloCilindrosVanAHojaTests`.
 
 ### Clasificación (ensayos/geometry.py)
 

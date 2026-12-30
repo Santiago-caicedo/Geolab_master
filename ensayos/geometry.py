@@ -17,6 +17,15 @@ GEOMETRIA_CHOICES = [
     (GEOMETRIA_ACERO, 'Acero (varilla/malla)'),
 ]
 
+# ── INTERRUPTOR: geometrías que hoy van a hoja de trabajo ────────────────────
+# De momento el sistema se prueba SOLO con cilindros (decisión del 2026-12-30).
+# Cubos y vigas siguen en el código (macros, columnas de la hoja, JS) pero
+# desactivados: sus muestras se guardan en la remisión, como el acero, y no
+# generan hoja de trabajo ni resultados.
+# Para reactivarlos: agregar aquí GEOMETRIA_CUBO y/o GEOMETRIA_PRISMA y correr
+# `python manage.py sincronizar_hojas` (crea las hojas que quedaron sin hacer).
+GEOMETRIAS_ACTIVAS = (GEOMETRIA_CILINDRO,)
+
 # Dimensiones de especímenes de concreto (cilindro / cubo / viga).
 DIMENSION_CONCRETO_CHOICES = [
     ('3_pulg', '3" (Cilindro)'),

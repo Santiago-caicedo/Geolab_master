@@ -237,6 +237,69 @@ class OtrasGeometriasSinCambiosTests(SimpleTestCase):
         self.assertEqual(r, esperado)
 
 
+class SoloCilindrosVanAHojaTests(TestCase):
+    """Cubos y vigas están desactivados: se guardan en la remisión y no generan hoja ni resultados."""
+
+    def setUp(self):
+        from django.utils import timezone
+        from core.models import Obra
+        from solicitudes.models import RemisionMuestras
+        from users.models import Constructora
+        empresa = Constructora.objects.create(codigo='BUC91', nombre='PRUEBA', ciudad='Bucaramanga')
+        self.obra = Obra.objects.create(nombre='OBRA', codigo_obra='BUC91-1', constructora=empresa)
+        self.hoy = timezone.localdate()
+        self.n = 0
+        self.RemisionMuestras = RemisionMuestras
+
+    def _remision(self, *muestras):
+        """muestras: (tipo, dimensión)."""
+        from solicitudes.models import Muestra
+        self.n += 1
+        rem = self.RemisionMuestras.objects.create(obra=self.obra, orden_trabajo=self.n, estado='completada')
+        for i, (tipo, dim) in enumerate(muestras, 1):
+            Muestra.objects.create(remision=rem, numero_muestra=i, tipo_muestra=tipo, dimension_especimen=dim,
+                                   localizacion='x', fecha_toma=self.hoy, edad_ensayo_dias=7)
+        return rem
+
+    def test_remision_mixta_solo_lleva_los_cilindros(self):
+        from ensayos.models import ResultadoMuestra
+        from solicitudes.views import crear_hoja_trabajo_y_resultados
+        rem = self._remision(('concreto', '6_pulg'), ('grouting', '3_pulg'), ('mortero', '50_mm'),
+                             ('vigas', '15x15_cm'), ('varilla', '1_2_pulg'))
+        hoja, creados = crear_hoja_trabajo_y_resultados(rem)
+        self.assertEqual(creados, 2)
+        self.assertEqual(sorted(ResultadoMuestra.objects.filter(hoja_trabajo=hoja)
+                                .values_list('muestra__dimension_especimen', flat=True)), ['3_pulg', '6_pulg'])
+        self.assertEqual(rem.muestras.count(), 5)     # todo queda guardado en la remisión
+
+    def test_remision_solo_de_cubos_y_vigas_no_crea_hoja(self):
+        from ensayos.models import HojaTrabajo
+        from solicitudes.views import crear_hoja_trabajo_y_resultados
+        rem = self._remision(('mortero', '50_mm'), ('vigas', '15x15_cm'))
+        self.assertEqual(crear_hoja_trabajo_y_resultados(rem), (None, 0))
+        self.assertFalse(HojaTrabajo.objects.exists())
+
+    def test_sincronizar_hojas_respeta_la_misma_regla(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from ensayos.models import HojaTrabajo, ResultadoMuestra
+        self._remision(('mortero', '50_mm'), ('varilla', '1_2_pulg'))
+        con_cilindro = self._remision(('concreto', '4_pulg'), ('vigas', '15x15_cm'))
+        call_command('sincronizar_hojas', stdout=StringIO())
+        self.assertEqual(list(HojaTrabajo.objects.values_list('remision', flat=True)), [con_cilindro.pk])
+        self.assertEqual(ResultadoMuestra.objects.count(), 1)
+        call_command('sincronizar_hojas', stdout=StringIO())     # idempotente
+        self.assertEqual(ResultadoMuestra.objects.count(), 1)
+
+    def test_al_reactivar_vuelven_a_ir(self):
+        from unittest import mock
+        from solicitudes.views import crear_hoja_trabajo_y_resultados
+        rem = self._remision(('mortero', '50_mm'), ('vigas', '15x15_cm'))
+        with mock.patch('ensayos.geometry.GEOMETRIAS_ACTIVAS', ('cilindro', 'cubo', 'prisma')):
+            _, creados = crear_hoja_trabajo_y_resultados(rem)
+        self.assertEqual(creados, 2)
+
+
 class EnsayosDelDiaTests(TestCase):
     """Ensayos del día: vencidas, hoy y próximos días, agrupadas por obra."""
 

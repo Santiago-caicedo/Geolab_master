@@ -295,6 +295,7 @@ class Command(BaseCommand):
                          faltan, grave=True)
 
     def sec_remisiones(self):
+        from ensayos.geometry import GEOMETRIAS_ACTIVAS
         from solicitudes.models import Muestra, RemisionMuestras
         self.titulo('Remisiones y muestras')
         R = RemisionMuestras.objects
@@ -309,8 +310,9 @@ class Command(BaseCommand):
                      [f'#{r.pk} OT {r.orden_trabajo} · {r.obra}' for r in token_vivo], grave=True)
 
         con_hoja = R.filter(estado='completada', hoja_trabajo__isnull=True).filter(
-            muestras__in=Muestra.objects.exclude(tipo_muestra__in=Muestra.TIPOS_SIN_HOJA)).distinct()
-        self.revisar(con_hoja.count(), '{n} remisiones completadas con concreto pero SIN hoja de trabajo (correr sincronizar_hojas)',
+            muestras__in=Muestra.objects.exclude(tipo_muestra__in=Muestra.TIPOS_SIN_HOJA)
+            .filter(geometria__in=GEOMETRIAS_ACTIVAS)).distinct()
+        self.revisar(con_hoja.count(), '{n} remisiones completadas con muestras ensayables pero SIN hoja de trabajo (correr sincronizar_hojas)',
                      [f'#{r.pk} OT {r.orden_trabajo} · {r.obra}' for r in con_hoja], grave=True)
 
         M = Muestra.objects
@@ -348,6 +350,14 @@ class Command(BaseCommand):
         self.dato('Pendientes para HOY', len(hoy))
         self.revisar(len(vencidos), '{n} resultados pendientes con fecha de falla vencida',
                      [f'{f} · {o} (resultado {pk})' for f, o, pk in sorted(vencidos)])
+
+        from ensayos.geometry import GEOMETRIAS_ACTIVAS
+        self.dato('Geometrías activas', ', '.join(GEOMETRIAS_ACTIVAS))
+        inactivos = Rm.exclude(muestra__geometria__in=GEOMETRIAS_ACTIVAS)
+        self.revisar(inactivos.count(), '{n} resultados de geometrías desactivadas (cubos/vigas creados antes de '
+                     'desactivarlas): siguen en las hojas de trabajo',
+                     [f'resultado {pk} · {geo} · {obra}' for pk, geo, obra in inactivos.values_list(
+                         'pk', 'muestra__geometria', 'hoja_trabajo__remision__obra__codigo_obra')])
 
         vigas = Rm.filter(estado='completado', muestra__geometria='prisma').filter(
             Q(luz_entre_apoyos__isnull=True) | Q(formula_flexion=''))

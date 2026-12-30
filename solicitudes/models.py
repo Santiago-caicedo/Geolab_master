@@ -257,6 +257,16 @@ class Muestra(models.Model):
         super().save(*args, **kwargs)
 
     @property
+    def va_a_hoja_trabajo(self):
+        """
+        ¿Esta muestra genera hoja de trabajo y resultado de ensayo? Hoy solo los
+        cilindros: el acero nunca va, y cubos y vigas están desactivados
+        (ensayos.geometry.GEOMETRIAS_ACTIVAS). Las demás quedan guardadas en la remisión.
+        """
+        from ensayos.geometry import GEOMETRIAS_ACTIVAS
+        return self.tipo_muestra not in self.TIPOS_SIN_HOJA and self.geometria in GEOMETRIAS_ACTIVAS
+
+    @property
     def dimension_display(self):
         """Muestra la dimensión en formato legible."""
         from ensayos.geometry import DIMENSION_DISPLAY

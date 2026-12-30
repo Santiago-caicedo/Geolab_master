@@ -57,17 +57,16 @@ def crear_hoja_trabajo_y_resultados(remision):
     if not muestras:
         raise ValueError(f"La remisión #{remision.orden_trabajo} no tiene muestras registradas")
 
-    # El acero (varilla/malla) por ahora NO va a hoja de trabajo: solo se
-    # almacena en la remisión. Filtramos las muestras ensayables.
-    muestras_ensayables = [
-        m for m in muestras if m.tipo_muestra not in Muestra.TIPOS_SIN_HOJA
-    ]
+    # Solo van a hoja de trabajo las muestras ensayables: hoy, los cilindros.
+    # El acero (varilla/malla) nunca va, y cubos y vigas están desactivados
+    # (ensayos.geometry.GEOMETRIAS_ACTIVAS); todo eso solo se almacena en la remisión.
+    muestras_ensayables = [m for m in muestras if m.va_a_hoja_trabajo]
 
-    # Si TODAS las muestras son de acero, la remisión queda almacenada sin hoja.
+    # Si NINGUNA muestra es ensayable, la remisión queda almacenada sin hoja.
     if not muestras_ensayables:
         logger.info(
-            f"Remision #{remision.orden_trabajo}: todas las muestras son de acero "
-            f"(varilla/malla); no se crea hoja de trabajo."
+            f"Remision #{remision.orden_trabajo}: ninguna muestra va a hoja de trabajo "
+            f"(acero, cubos o vigas); no se crea hoja de trabajo."
         )
         return None, 0
 
