@@ -173,8 +173,27 @@
 
     /* Filtro "Seleccionar HOY" / "HOY + Vencidas": solo esas filas quedan a la vista */
     .tabla-muestras.solo-hoy tbody tr:not(.fila-hoy),
-    .tabla-muestras.solo-hoy-vencidas tbody tr:not(.fila-hoy):not(.fila-vencida) {
+    .tabla-muestras.solo-hoy-vencidas tbody tr:not(.fila-hoy):not(.fila-vencida),
+    .tabla-muestras.solo-fecha tbody tr:not(.fila-de-fecha) {
         display: none;
+    }
+
+    /* Fecha + botón del informe: van juntos (la fecha decide qué entra al informe) */
+    .grupo-informe {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.3rem 0.4rem 0.3rem 0.75rem;
+        border: 1px solid var(--gt-border);
+        border-radius: 6px;
+        background: white;
+    }
+    .grupo-informe-titulo {
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        color: var(--gt-muted);
     }
 
     /* Encabezados agrupados */
@@ -676,11 +695,14 @@
                 <span class="text-muted small">
                     Seleccionadas: <strong id="conteoSeleccionadas" class="text-primary">0</strong>
                 </span>
-                <form method="post" action="{% url 'generar_informe_compresion' obra.pk %}" class="d-flex align-items-center gap-2 mb-0">
+                <form method="post" action="{% url 'generar_informe_compresion' obra.pk %}" class="grupo-informe mb-0">
                     {% csrf_token %}
-                    <label class="text-muted small mb-0">Fecha de falla:</label>
-                    <input type="date" name="fecha_falla" value="{{ fecha_hoy|date:'Y-m-d' }}"
-                           class="form-control form-control-sm" style="width: auto;">
+                    <span class="grupo-informe-titulo">Informe del día</span>
+                    <label class="text-muted small mb-0" for="fechaInforme">Fecha de falla:</label>
+                    <input type="date" name="fecha_falla" id="fechaInforme" value="{{ fecha_hoy|date:'Y-m-d' }}"
+                           class="form-control form-control-sm" style="width: auto;"
+                           title="Al elegir una fecha, la tabla muestra solo las muestras que fallan ese día: las completadas son las que entran al informe">
+                    <span class="small text-muted" id="resumenInforme"></span>
                     <button type="submit" class="btn-accion btn-accion-success" id="btnGenerarInforme"
                             title="Genera el informe de compresión con los cilindros completados de esa fecha de falla">
                         <i class="bi bi-file-earmark-pdf"></i>
@@ -748,6 +770,8 @@
                             data-pk="{{ r.pk }}"
                             data-geometria="{{ item.geometria }}"
                             data-dimension="{{ item.dimension }}"
+                            data-fecha-falla="{{ item.fecha_falla|date:'Y-m-d' }}"
+                            data-estado="{{ r.estado }}"
                             data-es-hoy="{{ item.es_hoy|yesno:'true,false' }}"
                             data-vencida="{{ item.esta_vencida|yesno:'true,false' }}">
 
@@ -1447,17 +1471,38 @@ document.addEventListener('DOMContentLoaded', function() {
     const tablaMuestras = document.getElementById('tablaMuestras');
     const btnVerTodas = document.getElementById('btnVerTodas');
     function filtrarTabla(modo) {
-        tablaMuestras.classList.remove('solo-hoy', 'solo-hoy-vencidas');
+        tablaMuestras.classList.remove('solo-hoy', 'solo-hoy-vencidas', 'solo-fecha');
         if (modo) tablaMuestras.classList.add(modo);
         const total = tablaMuestras.querySelectorAll('tbody tr[data-pk]').length;
-        const visibles = modo === 'solo-hoy'
-            ? tablaMuestras.querySelectorAll('tbody tr.fila-hoy').length
-            : tablaMuestras.querySelectorAll('tbody tr.fila-hoy, tbody tr.fila-vencida').length;
+        const selector = { 'solo-hoy': 'tbody tr.fila-hoy', 'solo-fecha': 'tbody tr.fila-de-fecha' }[modo]
+            || 'tbody tr.fila-hoy, tbody tr.fila-vencida';
+        const visibles = tablaMuestras.querySelectorAll(selector).length;
         document.getElementById('conteoFiltro').textContent = `viendo ${visibles} de ${total}`;
         btnVerTodas.hidden = !modo;
         if (modo) document.querySelector('.tabla-muestras-container').scrollTop = 0;
     }
     btnVerTodas.addEventListener('click', function() { filtrarTabla(null); });
+
+    // Calendario del informe: al elegir una fecha la tabla muestra las muestras que fallan
+    // ese día, y al lado dice cuántas están completadas (las que entran al informe).
+    const fechaInforme = document.getElementById('fechaInforme');
+    const resumenInforme = document.getElementById('resumenInforme');
+    function marcarFecha() {
+        let delDia = 0, completadas = 0;
+        tablaMuestras.querySelectorAll('tbody tr[data-pk]').forEach(tr => {
+            const es = !!fechaInforme.value && tr.dataset.fechaFalla === fechaInforme.value;
+            tr.classList.toggle('fila-de-fecha', es);
+            if (es) { delDia++; if (tr.dataset.estado === 'completado') completadas++; }
+        });
+        resumenInforme.textContent = !fechaInforme.value ? ''
+            : delDia ? `${completadas} de ${delDia} completadas` : 'sin muestras ese día';
+        return delDia;
+    }
+    fechaInforme.addEventListener('change', function() {
+        marcarFecha();
+        filtrarTabla(fechaInforme.value ? 'solo-fecha' : null);
+    });
+    marcarFecha();   // resumen de la fecha inicial (hoy), sin filtrar
 
     // Boton deseleccionar todas
     btnDeseleccionarTodas.addEventListener('click', function() {
