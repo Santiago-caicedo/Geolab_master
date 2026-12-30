@@ -264,18 +264,21 @@ class SoloCilindrosVanAHojaTests(TestCase):
     def test_remision_mixta_solo_lleva_los_cilindros(self):
         from ensayos.models import ResultadoMuestra
         from solicitudes.views import crear_hoja_trabajo_y_resultados
-        rem = self._remision(('concreto', '6_pulg'), ('grouting', '3_pulg'), ('mortero', '50_mm'),
-                             ('vigas', '15x15_cm'), ('varilla', '1_2_pulg'))
+        rem = self._remision(('concreto', '6_pulg'), ('grouting', '3_pulg'), ('mortero', '4_pulg'),   # van
+                             ('mortero', '50_mm'), ('vigas', '15x15_cm'), ('varilla', '1_2_pulg'),    # otra geometría
+                             ('bloques', '6_pulg'), ('muretes', '4_pulg'), ('vigas', '3_pulg'),       # otro tipo
+                             ('concreto', ''))                                                        # sin dimensión
         hoja, creados = crear_hoja_trabajo_y_resultados(rem)
-        self.assertEqual(creados, 2)
+        self.assertEqual(creados, 3)
         self.assertEqual(sorted(ResultadoMuestra.objects.filter(hoja_trabajo=hoja)
-                                .values_list('muestra__dimension_especimen', flat=True)), ['3_pulg', '6_pulg'])
-        self.assertEqual(rem.muestras.count(), 5)     # todo queda guardado en la remisión
+                                .values_list('muestra__tipo_muestra', 'muestra__dimension_especimen')),
+                         [('concreto', '6_pulg'), ('grouting', '3_pulg'), ('mortero', '4_pulg')])
+        self.assertEqual(rem.muestras.count(), 10)    # todo queda guardado en la remisión
 
     def test_remision_solo_de_cubos_y_vigas_no_crea_hoja(self):
         from ensayos.models import HojaTrabajo
         from solicitudes.views import crear_hoja_trabajo_y_resultados
-        rem = self._remision(('mortero', '50_mm'), ('vigas', '15x15_cm'))
+        rem = self._remision(('mortero', '50_mm'), ('vigas', '15x15_cm'), ('bloques', '6_pulg'))
         self.assertEqual(crear_hoja_trabajo_y_resultados(rem), (None, 0))
         self.assertFalse(HojaTrabajo.objects.exists())
 
@@ -294,7 +297,7 @@ class SoloCilindrosVanAHojaTests(TestCase):
     def test_al_reactivar_vuelven_a_ir(self):
         from unittest import mock
         from solicitudes.views import crear_hoja_trabajo_y_resultados
-        rem = self._remision(('mortero', '50_mm'), ('vigas', '15x15_cm'))
+        rem = self._remision(('mortero', '50_mm'), ('concreto', '15x15_cm'))
         with mock.patch('ensayos.geometry.GEOMETRIAS_ACTIVAS', ('cilindro', 'cubo', 'prisma')):
             _, creados = crear_hoja_trabajo_y_resultados(rem)
         self.assertEqual(creados, 2)

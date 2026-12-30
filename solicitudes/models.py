@@ -155,6 +155,12 @@ class Muestra(models.Model):
     # remisión (acero: varilla y malla electrosoldada).
     TIPOS_SIN_HOJA = ('varilla', 'malla_elec')
 
+    # Tipos que SÍ van a hoja de trabajo, y solo si el espécimen es de una geometría
+    # activa (hoy cilindros de 3", 4" o 6"; ver va_a_hoja_trabajo). Muretes, bloques y
+    # vigas quedan guardados en la remisión, como el acero. Para sumar un tipo, agregarlo
+    # aquí y correr `python manage.py sincronizar_hojas`.
+    TIPOS_CON_HOJA = ('concreto', 'grouting', 'mortero')
+
     remision = models.ForeignKey(
         RemisionMuestras,
         on_delete=models.CASCADE,
@@ -259,12 +265,15 @@ class Muestra(models.Model):
     @property
     def va_a_hoja_trabajo(self):
         """
-        ¿Esta muestra genera hoja de trabajo y resultado de ensayo? Hoy solo los
-        cilindros: el acero nunca va, y cubos y vigas están desactivados
-        (ensayos.geometry.GEOMETRIAS_ACTIVAS). Las demás quedan guardadas en la remisión.
+        ¿Esta muestra genera hoja de trabajo y resultado de ensayo? Hoy solo concreto,
+        grouting y mortero (TIPOS_CON_HOJA) en cilindro de 3", 4" o 6": la dimensión
+        elegida debe ser de una geometría activa (ensayos.geometry.GEOMETRIAS_ACTIVAS),
+        así que una muestra sin dimensión tampoco va. Las demás quedan guardadas en la
+        remisión.
         """
-        from ensayos.geometry import GEOMETRIAS_ACTIVAS
-        return self.tipo_muestra not in self.TIPOS_SIN_HOJA and self.geometria in GEOMETRIAS_ACTIVAS
+        from ensayos.geometry import DIMENSION_A_GEOMETRIA, GEOMETRIAS_ACTIVAS
+        return (self.tipo_muestra in self.TIPOS_CON_HOJA
+                and DIMENSION_A_GEOMETRIA.get(self.dimension_especimen) in GEOMETRIAS_ACTIVAS)
 
     @property
     def dimension_display(self):

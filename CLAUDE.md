@@ -233,10 +233,12 @@ automáticamente su fila de permisos sobre ella. La matriz de accesos por área
 El sistema rutea automáticamente a diferentes macros de cálculo según la geometría del espécimen. La geometría se deriva del campo `dimension_especimen` seleccionado en la remisión.
 
 > **Solo cilindros activos (2026-12-30):** el sistema se está probando solo con cilindros.
-> `ensayos.geometry.GEOMETRIAS_ACTIVAS = ('cilindro',)` es el interruptor: `Muestra.va_a_hoja_trabajo`
-> (tipo no-acero Y geometría activa) decide qué muestras generan HojaTrabajo/ResultadoMuestra en
-> `crear_hoja_trabajo_y_resultados` y en `sincronizar_hojas`. Cubos (50 mm) y vigas (15×15) se guardan
-> en la remisión, como el acero, y no pasa nada más con ellos. Sus macros, columnas y JS siguen en el
+> Dos interruptores: `ensayos.geometry.GEOMETRIAS_ACTIVAS = ('cilindro',)` y
+> `Muestra.TIPOS_CON_HOJA = ('concreto', 'grouting', 'mortero')`. `Muestra.va_a_hoja_trabajo` (tipo en
+> esa lista Y dimensión elegida de una geometría activa: 3", 4" o 6") decide qué muestras generan
+> HojaTrabajo/ResultadoMuestra en `crear_hoja_trabajo_y_resultados` y en `sincronizar_hojas`. Todo lo
+> demás (muretes, bloques, vigas, cubos de 50 mm, prismas 15×15, acero, muestras sin dimensión) se
+> guarda en la remisión y no pasa nada más con ello. Sus macros, columnas y JS siguen en el
 > código, sin tocar. Para reactivar: agregar la geometría a `GEOMETRIAS_ACTIVAS` y correr
 > `sincronizar_hojas`. Los resultados de cubos/vigas creados antes siguen en sus hojas (`estado_sistema`
 > los cuenta). Pruebas: `ensayos.tests.SoloCilindrosVanAHojaTests`.
