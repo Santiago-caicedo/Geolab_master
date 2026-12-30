@@ -772,6 +772,13 @@ class EliminarObraYEmpresaTests(TestCase):
             r = self.client.get(reverse(nombre, args=[pk]))
             self.assertContains(r, 'id="elimModal"', msg_prefix=nombre)
             self.assertContains(r, '1 remisión (1 muestra)', msg_prefix=nombre)
+            # Dice cuántos informes tiene y que se van a eliminar (la empresa cuenta los de todas sus obras)
+            total = 2 if nombre == 'detalle_obra' else 3
+            self.assertContains(r, f'tiene {total} informes. Se van a eliminar todos', msg_prefix=nombre)
+        self.client.force_login(self.super)
+        self.assertContains(self.client.get(reverse('detalle_constructora', args=[self.empresa.pk])),
+                            'Se van a eliminar sus 2 obras.')
+        for nombre, pk in (('detalle_obra', self.obra.pk), ('detalle_constructora', self.empresa.pk)):
             self.client.force_login(self.staff)
             r = self.client.get(reverse(nombre, args=[pk]))
             self.assertEqual(r.status_code, 200)

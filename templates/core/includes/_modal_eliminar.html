@@ -23,9 +23,16 @@ Ventana "Eliminar obra / empresa" (solo superusuarios). Parámetros:
             {% csrf_token %}
             <div class="modal-body p-4">
                 <h2 class="modal-title" id="elimTitulo">¿Eliminar {{ que }} {{ nombre }}?</h2>
+                {% if borrado.aviso %}
+                <div class="alert alert-danger d-flex gap-2 small mt-3 mb-2 py-2 px-3" role="alert">
+                    <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+                    <div><strong>{{ borrado.aviso }}</strong></div>
+                </div>
+                {% endif %}
                 {% if borrado.lineas %}
-                <p class="mt-2 mb-0 small">Se borra junto con todo lo que tiene:</p>
+                <p class="mt-2 mb-0 small">{% if borrado.aviso %}También se borra:{% else %}Se borra junto con todo lo que tiene:{% endif %}</p>
                 <ul>{% for linea in borrado.lineas %}<li>{{ linea }}</li>{% endfor %}</ul>
+                {% elif borrado.aviso %}
                 {% else %}
                 <p class="mt-2 mb-2 small">No tiene informes, remisiones ni nada más registrado.</p>
                 {% endif %}

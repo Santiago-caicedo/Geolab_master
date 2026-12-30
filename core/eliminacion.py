@@ -59,8 +59,6 @@ def _conteos(obras):
 def _lineas(c):
     """Lo que se pierde, en frases para la ventana de confirmación."""
     lineas = []
-    if c['informes']:
-        lineas.append(_n(c['informes'], 'informe y su PDF', 'informes y sus PDF'))
     if c['remisiones']:
         detalle = _n(c['muestras'], 'muestra', 'muestras')
         if c['ensayos']:
@@ -82,8 +80,22 @@ def _bloqueo_facturacion(c):
     return ' y '.join(partes)
 
 
+def _aviso_informes(n, de_que):
+    """La frase destacada de la ventana: cuántos informes tiene y que se van a eliminar."""
+    if not n:
+        return ''
+    if n == 1:
+        return (f'{de_que} tiene 1 informe. Se va a eliminar, con su PDF, '
+                'y el cliente dejará de verlo en el portal.')
+    return (f'{de_que} tiene {_n(n, "informe", "informes")}. Se van a eliminar todos, con sus PDF, '
+            'y el cliente dejará de verlos en el portal.')
+
+
 def resumen_obra(obra):
-    """{'lineas': [...], 'bloqueo': ''}: qué se borraría con la obra y, si no se puede, por qué."""
+    """
+    {'aviso': '', 'lineas': [...], 'bloqueo': ''}: los informes que se perderían (frase
+    destacada), qué más se borraría con la obra y, si no se puede, por qué.
+    """
     c = _conteos(Obra.objects.filter(pk=obra.pk))
     lineas = _lineas(c)
     residentes = obra.residentes_asignados.count()
@@ -94,7 +106,7 @@ def resumen_obra(obra):
     if bloqueo:
         bloqueo = (f'Esta obra tiene {bloqueo} en Facturación y no se puede eliminar: '
                    'esos registros quedarían sin obra. Si es una obra duplicada, hay que unirla con la correcta.')
-    return {'lineas': lineas, 'bloqueo': bloqueo}
+    return {'aviso': _aviso_informes(c['informes'], 'Esta obra'), 'lineas': lineas, 'bloqueo': bloqueo}
 
 
 def _cuentas_cliente(empresa):
@@ -108,11 +120,12 @@ def resumen_constructora(empresa):
 
     obras = Obra.objects.filter(constructora=empresa)
     c = _conteos(obras)
-    lineas = []
     n_obras = obras.count()
+    aviso = ''
     if n_obras:
-        lineas.append(_n(n_obras, 'obra', 'obras'))
-    lineas += _lineas(c)
+        aviso = (f'Se {"va a eliminar su obra" if n_obras == 1 else f"van a eliminar sus {n_obras} obras"}. '
+                 + _aviso_informes(c['informes'], 'En total')).strip()
+    lineas = _lineas(c)
     cuentas = list(_cuentas_cliente(empresa).order_by('username').values_list('username', flat=True))
     if cuentas:
         muestra = ', '.join(cuentas[:6]) + (f' y {len(cuentas) - 6} más' if len(cuentas) > 6 else '')
@@ -127,7 +140,7 @@ def resumen_constructora(empresa):
         donde = f" (obras {', '.join(con_fact[:8])}{'…' if len(con_fact) > 8 else ''})" if con_fact else ''
         bloqueo = (f'Esta empresa tiene {bloqueo} en Facturación{donde} y no se puede eliminar: '
                    'esos registros quedarían sin empresa.')
-    return {'lineas': lineas, 'bloqueo': bloqueo}
+    return {'aviso': aviso, 'lineas': lineas, 'bloqueo': bloqueo}
 
 
 def _archivos_de(obras):
