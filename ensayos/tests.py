@@ -345,8 +345,17 @@ class EnsayosDelDiaTests(TestCase):
         self.assertContains(r, reverse('hoja_trabajo_obra', args=[self.obra.pk]) + '#fila-')
         self.assertNotContains(r, 'Columna 6')   # fuera de la semana
 
+    def test_hoja_de_la_obra_tiene_boton_solo_hoy(self):
+        self.client.force_login(self.staff)
+        r = self.client.get(reverse('hoja_trabajo_obra', args=[self.obra.pk]))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'id="btnSeleccionarSoloHoy"')
+        self.assertContains(r, 'id="btnSeleccionarHoy"')
+        self.assertContains(r, 'class="fila-hoy"', count=2)       # las 2 que fallan hoy
+        self.assertContains(r, 'class="fila-vencida"', count=1)
+
     def test_solo_staff(self):
         from users.models import UsuarioBase
-        cliente = UsuarioBase.objects.create_user('cli', password='x', es_cliente=True)
+        cliente =UsuarioBase.objects.create_user('cli', password='x', es_cliente=True)
         self.client.force_login(cliente)
         self.assertEqual(self.client.get(reverse('muestras_para_hoy')).status_code, 302)

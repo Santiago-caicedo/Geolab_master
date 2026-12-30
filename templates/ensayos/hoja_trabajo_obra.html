@@ -146,8 +146,13 @@
     }
 
     /* Tabla de muestras - Estilo tecnico */
+    /* La tabla se desplaza dentro de su propio marco (alto = lo que queda de pantalla bajo la
+       barra superior). Así el encabezado puede quedar fijo: con overflow-x el marco ya es el
+       contenedor de desplazamiento, y sin alto máximo el sticky nunca se activaba. */
     .tabla-muestras-container {
-        overflow-x: auto;
+        overflow: auto;
+        max-height: calc(100vh - 96px);
+        min-height: 240px;
         background: white;
     }
 
@@ -162,6 +167,8 @@
         position: sticky;
         top: 0;
         z-index: 20;
+        /* con border-collapse los bordes del encabezado no viajan con él: esta sombra hace de línea */
+        box-shadow: 0 2px 4px rgba(15, 23, 42, .25);
     }
 
     /* Encabezados agrupados */
@@ -499,6 +506,14 @@
         .tabla-muestras {
             font-size: 8pt;
         }
+        .tabla-muestras-container {
+            max-height: none;
+            overflow: visible;
+        }
+        .tabla-muestras thead {
+            position: static;
+            box-shadow: none;
+        }
         .input-medicion, .select-falla {
             border: none;
             background: transparent;
@@ -627,7 +642,13 @@
         <!-- Barra de Acciones -->
         <div class="acciones-bar no-print">
             <div class="d-flex gap-2">
-                <button type="button" class="btn-accion btn-accion-danger" id="btnSeleccionarHoy">
+                <button type="button" class="btn-accion btn-accion-danger" id="btnSeleccionarSoloHoy"
+                        title="Marca solo las muestras cuya fecha de falla es hoy">
+                    <i class="bi bi-calendar-check"></i>
+                    Seleccionar HOY
+                </button>
+                <button type="button" class="btn-accion btn-accion-outline" id="btnSeleccionarHoy"
+                        title="Marca las de hoy y las que ya pasaron su fecha de falla">
                     <i class="bi bi-check2-square"></i>
                     Seleccionar HOY + Vencidas
                 </button>
@@ -1374,11 +1395,13 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
-    // Boton seleccionar HOY
-    btnSeleccionarHoy.addEventListener('click', function() {
-        document.querySelectorAll('.fila-hoy .check-muestra, .fila-vencida .check-muestra').forEach(cb => {
+    // Marca las casillas (sin marcar y habilitadas) de las filas que cumplen el selector
+    function seleccionarFilas(selector) {
+        let primera = null;
+        document.querySelectorAll(selector).forEach(cb => {
             if (!cb.disabled && !cb.checked) {
                 cb.checked = true;
+                primera = primera || cb;
                 fetch(`/resultado/${cb.dataset.pk}/toggle-seleccion/`, {
                     method: 'POST',
                     headers: {
@@ -1389,6 +1412,21 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
         actualizarConteoSeleccion();
+        return primera;
+    }
+
+    // Boton seleccionar solo las que fallan HOY
+    document.getElementById('btnSeleccionarSoloHoy').addEventListener('click', function() {
+        if (!document.querySelector('.fila-hoy .check-muestra')) {
+            alert('No hay muestras con fecha de falla hoy en esta obra.');
+            return;
+        }
+        seleccionarFilas('.fila-hoy .check-muestra');
+    });
+
+    // Boton seleccionar HOY + vencidas
+    btnSeleccionarHoy.addEventListener('click', function() {
+        seleccionarFilas('.fila-hoy .check-muestra, .fila-vencida .check-muestra');
     });
 
     // Boton deseleccionar todas
