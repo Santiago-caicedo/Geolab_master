@@ -399,99 +399,88 @@ def hojas_trabajo_obra(request, obra_pk):
 @login_required
 def lista_obras_hojas_trabajo(request):
     """
-    Lista de OBRAS con sus hojas de trabajo.
-    Cada obra tiene su propia hoja de trabajo que agrupa todas sus muestras.
+    Lista de OBRAS con hoja de trabajo, agrupadas por constructora: cuántas muestras
+    tiene cada una para hoy, vencidas y pendientes, y el avance. Filtros: búsqueda
+    (?q=) y vista (?ver=hoy|vencidas|pendientes|terminadas).
     """
     if not request.user.es_geolab:
         messages.error(request, "No tienes permiso para acceder a esta sección.")
         return redirect('home')
 
+    from core.views import _orden_natural, _palabras_busqueda
+
     hoy = timezone.localdate()
+    busqueda = (request.GET.get('q') or '').strip()
+    ver = request.GET.get('ver', '')
 
-    # Obtener obras que tienen al menos una hoja de trabajo (remision completada)
-    obras_con_hojas = Obra.objects.filter(
-        remisiones__hoja_trabajo__isnull=False
-    ).distinct().select_related('constructora').order_by('nombre')
+    obras = Obra.objects.filter(remisiones__hoja_trabajo__isnull=False).distinct().select_related('constructora')
+    for palabra in _palabras_busqueda(busqueda):
+        obras = obras.filter(Q(nombre__icontains=palabra) | Q(codigo_obra__icontains=palabra)
+                             | Q(constructora__nombre__icontains=palabra) | Q(constructora__codigo__icontains=palabra))
+    obras = list(obras)
 
-    # Filtros
-    busqueda = request.GET.get('q', '')
-    constructora_filtro = request.GET.get('constructora', '')
+    # Una sola consulta para las cifras de todas las obras (antes eran ~4 por obra)
+    cifras = {o.pk: {'total': 0, 'completadas': 0, 'hoy': 0, 'vencidas': 0, 'proxima': None} for o in obras}
+    filas = ResultadoMuestra.objects.filter(hoja_trabajo__remision__obra__in=obras).values_list(
+        'hoja_trabajo__remision__obra_id', 'estado', 'muestra__fecha_toma', 'muestra__edad_ensayo_dias')
+    for obra_id, estado, fecha_toma, edad in filas:
+        c = cifras[obra_id]
+        c['total'] += 1
+        if estado == 'completado':
+            c['completadas'] += 1
+        elif fecha_toma and edad:
+            falla = fecha_toma + timedelta(days=edad)
+            if falla == hoy:
+                c['hoy'] += 1
+            elif falla < hoy:
+                c['vencidas'] += 1
+            elif c['proxima'] is None or falla < c['proxima']:
+                c['proxima'] = falla
 
-    if busqueda:
-        obras_con_hojas = obras_con_hojas.filter(
-            Q(nombre__icontains=busqueda) |
-            Q(codigo_obra__icontains=busqueda) |
-            Q(constructora__nombre__icontains=busqueda)
-        )
-
-    if constructora_filtro:
-        obras_con_hojas = obras_con_hojas.filter(constructora__pk=constructora_filtro)
-
-    # Preparar datos con estadisticas por obra
-    obras_con_stats = []
-    total_hoy = 0
-    total_vencidas = 0
-
-    for obra in obras_con_hojas:
-        # Obtener todos los resultados de esta obra
-        resultados = ResultadoMuestra.objects.filter(
-            hoja_trabajo__remision__obra=obra
-        ).select_related('muestra')
-
-        total_muestras = resultados.count()
-        completadas = resultados.filter(estado='completado').count()
-        pendientes = resultados.filter(estado='pendiente').count()
-
-        # Contar muestras para hoy y vencidas
-        muestras_hoy = 0
-        muestras_vencidas = 0
-
-        for r in resultados.filter(estado='pendiente'):
-            fecha_falla = r.fecha_falla_programada
-            if fecha_falla:
-                if fecha_falla == hoy:
-                    muestras_hoy += 1
-                elif fecha_falla < hoy:
-                    muestras_vencidas += 1
-
-        total_hoy += muestras_hoy
-        total_vencidas += muestras_vencidas
-
-        progreso = int((completadas / total_muestras) * 100) if total_muestras > 0 else 0
-
-        obras_con_stats.append({
-            'obra': obra,
-            'total_muestras': total_muestras,
-            'completadas': completadas,
-            'pendientes': pendientes,
-            'muestras_hoy': muestras_hoy,
-            'muestras_vencidas': muestras_vencidas,
-            'progreso': progreso,
+    items = []
+    for obra in obras:
+        c = cifras[obra.pk]
+        pendientes = c['total'] - c['completadas']
+        items.append({
+            'obra': obra, 'total_muestras': c['total'], 'completadas': c['completadas'], 'pendientes': pendientes,
+            'muestras_hoy': c['hoy'], 'muestras_vencidas': c['vencidas'], 'proxima': c['proxima'],
+            'progreso': int(c['completadas'] / c['total'] * 100) if c['total'] else 0,
         })
 
-    # Obtener constructoras para el filtro
-    from users.models import Constructora
-    constructoras = Constructora.objects.filter(
-        obras__remisiones__hoja_trabajo__isnull=False
-    ).distinct().order_by('nombre')
+    vistas = [
+        ('', 'Todas', lambda i: True),
+        ('hoy', 'Fallan hoy', lambda i: i['muestras_hoy']),
+        ('vencidas', 'Con vencidas', lambda i: i['muestras_vencidas']),
+        ('pendientes', 'Con pendientes', lambda i: i['pendientes']),
+        ('terminadas', 'Terminadas', lambda i: i['total_muestras'] and not i['pendientes']),
+    ]
+    if ver not in {clave for clave, _, _ in vistas}:
+        ver = ''
+    pestanas = [{'clave': clave, 'nombre': nombre, 'n': sum(1 for i in items if cumple(i))}
+                for clave, nombre, cumple in vistas]
+    total_hoy = sum(i['muestras_hoy'] for i in items)
+    total_vencidas = sum(i['muestras_vencidas'] for i in items)
+    total_obras = len(items)
 
-    # Paginacion
-    paginator = Paginator(obras_con_stats, 20)
-    page = request.GET.get('page', 1)
-    obras_page = paginator.get_page(page)
+    cumple = next(c for clave, _, c in vistas if clave == ver)
+    items = [i for i in items if cumple(i)]
+    # Agrupadas por constructora; dentro, por código en orden natural (BUC53-2 antes que BUC53-10)
+    items.sort(key=lambda i: ((i['obra'].constructora.nombre or '').lower(), i['obra'].constructora_id,
+                              _orden_natural(i['obra'].codigo_obra)))
+
+    obras_page = Paginator(items, 50).get_page(request.GET.get('page', 1))
 
     context = {
         'obras': obras_page,
         'fecha_hoy': hoy,
         'busqueda': busqueda,
-        'constructora_filtro': constructora_filtro,
-        'constructoras': constructoras,
+        'ver': ver,
+        'pestanas': pestanas,
         'total_hoy': total_hoy,
         'total_vencidas': total_vencidas,
-        'total_obras': len(obras_con_stats),
+        'total_obras': total_obras,
     }
     return render(request, 'ensayos/lista_obras_hojas_trabajo.html', context)
-
 
 @login_required
 def hoja_trabajo_obra(request, obra_pk):

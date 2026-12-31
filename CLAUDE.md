@@ -80,6 +80,8 @@ geolab_master/
   - Campos de vigas (solo geometría prisma): `luz_entre_apoyos`, `distancia_falla_apoyo`, `formula_flexion` (A/B), `tipo_especimen_viga` (F/C)
   - Properties calculadas vía macros: `diametro_real`, `area_mm2`, `esfuerzo_mpa`, `porcentaje_desarrollo`
 
+- Lista de hojas de trabajo (`lista_obras_hojas_trabajo` → `ensayos/lista_obras_hojas_trabajo.html`): esquema "registro" (`.inf`), UNA tabla con la constructora como fila de grupo y sus obras en orden natural; columnas Hoy / Vencidas / Pendientes / Próxima falla / Avance. Pestañas `?ver=hoy|vencidas|pendientes|terminadas` y búsqueda `?q=`. Las cifras de todas las obras salen de una sola consulta. Hoja de la obra (`hoja_trabajo_obra.html`): encabezado fijo (la tabla se desplaza dentro de su marco), "Seleccionar HOY" / "HOY + Vencidas" filtran la tabla ("Ver todas" lo quita) y la fecha del informe también filtra y dice cuántas están completadas.
+
 ### calidad
 - **AreaCalidad**: Las 8 áreas del SGC
 - **Carpeta**: Carpetas recursivas dentro de un área

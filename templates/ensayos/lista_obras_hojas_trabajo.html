@@ -1,209 +1,195 @@
 {% extends 'base.html' %}
 
-{% block title %}Hojas de Trabajo por Obra{% endblock %}
+{% block title %}Hojas de trabajo{% endblock %}
+
+{% block extra_css %}
+{% include "includes/_registro_estilos.html" %}
+<style>
+    /* Lista de hojas de trabajo: una fila por obra, agrupadas por constructora */
+    .ht-col-num { width: 92px; text-align: right; }
+    .ht-col-avance { width: 210px; }
+    .ht-col-prox { width: 130px; }
+    .inf-table tbody tr.inf-row { cursor: pointer; }
+
+    /* Cifras de urgencia: solo llevan color cuando hay algo que atender */
+    .ht-cifra { display: inline-block; min-width: 30px; padding: .1rem .45rem; border-radius: 4px; text-align: center;
+                font-family: var(--inf-mono); font-size: .8rem; font-weight: 500; }
+    .ht-cifra.hoy { background: #fdecea; color: #b42318; }
+    .ht-cifra.vencida { background: #fff4e0; color: #8a4b00; }
+    .ht-cifra.cero { color: #cbd5e1; }
+
+    /* Avance: barra fina + completadas/total */
+    .ht-avance { display: flex; align-items: center; gap: .6rem; }
+    .ht-barra { flex: 1 1 auto; height: 6px; border-radius: 3px; background: #e8edf3; overflow: hidden; min-width: 60px; }
+    .ht-barra i { display: block; height: 100%; background: #1a8fd8; border-radius: 3px; }
+    .ht-barra.lista i { background: #16a34a; }
+    .ht-avance .txt { font-family: var(--inf-mono); font-size: .78rem; color: var(--inf-muted); white-space: nowrap; min-width: 52px; text-align: right; }
+    .ht-lista { color: #0e6353; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+
+    /* Fila de grupo: la constructora */
+    .inf-table .inf-mes td .cod { font-family: var(--inf-mono); font-weight: 500; letter-spacing: 0; color: var(--inf-muted); margin-right: .5rem; }
+
+    @media (max-width: 991.98px) { .ht-ocultable { display: none; } .ht-col-avance { width: 130px; } }
+    @media (max-width: 575.98px) {
+        .ht-col-num { width: 52px; }
+        .ht-avance .ht-barra { display: none; }
+        .ht-col-avance { width: 84px; }
+        .inf-table .inf-acc { display: none; }   /* toda la fila abre la hoja */
+    }
+</style>
+{% endblock %}
 
 {% block content %}
-<div class="container-fluid py-4">
-    <!-- Encabezado -->
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <div>
-            <h2 class="mb-1">
-                <i class="bi bi-clipboard2-data me-2"></i>
-                Hojas de Trabajo
-            </h2>
-            <p class="text-muted mb-0">Selecciona una obra para ver su hoja de trabajo</p>
-        </div>
-        <a href="{% url 'muestras_para_hoy' %}" class="btn btn-danger">
-            <i class="bi bi-calendar-check me-2"></i>
-            Ensayos del Dia
-            {% if total_hoy > 0 %}
-            <span class="badge bg-white text-danger ms-1">{{ total_hoy }}</span>
+<div class="inf">
+    {% include "includes/_mensajes.html" %}
+
+    <section class="inf-hero">
+        <header class="inf-head">
+            <div>
+                <div class="inf-eyebrow">Ensayos · F-GT-05</div>
+                <h1 class="inf-title">Hojas de trabajo</h1>
+                <div class="inf-meta">
+                    <strong>{{ total_obras }}</strong> obra{{ total_obras|pluralize }} con muestras ·
+                    <strong>{{ total_hoy }}</strong> muestra{{ total_hoy|pluralize }} para hoy ·
+                    <strong>{{ total_vencidas }}</strong> vencida{{ total_vencidas|pluralize }} ·
+                    {{ fecha_hoy|date:"l j \d\e F"|lower }}
+                </div>
+            </div>
+            <div class="inf-actions">
+                <a href="{% url 'muestras_para_hoy' %}" class="btn btn-sm btn-hero-primary">
+                    <i class="bi bi-calendar-check me-1"></i>Ensayos del día
+                </a>
+            </div>
+        </header>
+        <nav class="inf-sedes" aria-label="Ver obras">
+            {% for p in pestanas %}
+            <a href="?{% if p.clave %}ver={{ p.clave }}{% endif %}{% if busqueda %}{% if p.clave %}&{% endif %}q={{ busqueda|urlencode }}{% endif %}"
+               class="{% if ver == p.clave %}activa{% endif %}"{% if ver == p.clave %} aria-current="page"{% endif %}>
+                {{ p.nombre }} <span class="n">{{ p.n }}</span>
+            </a>
+            {% endfor %}
+        </nav>
+    </section>
+
+    <section class="inf-panel" aria-label="Obras con hoja de trabajo">
+        <form method="get" class="inf-toolbar" role="search">
+            {% if ver %}<input type="hidden" name="ver" value="{{ ver }}">{% endif %}
+            <label class="inf-search mb-0">
+                <span class="visually-hidden">Buscar obra</span>
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input type="search" name="q" class="form-control form-control-sm"
+                       placeholder="Buscar por obra, código o constructora" value="{{ busqueda }}">
+            </label>
+            <button type="submit" class="btn btn-sm btn-outline-secondary">Buscar</button>
+            {% if busqueda or ver %}
+            <a href="{% url 'lista_obras_hojas_trabajo' %}" class="inf-clear">Quitar filtros</a>
             {% endif %}
-        </a>
-    </div>
+            <span class="inf-count">
+                <strong>{{ obras.paginator.count }}</strong> obra{{ obras.paginator.count|pluralize }}
+            </span>
+        </form>
 
-    <!-- Estadisticas rapidas -->
-    <div class="row g-3 mb-4">
-        <div class="col-md-3">
-            <div class="card border-danger h-100">
-                <div class="card-body text-center py-3">
-                    <h2 class="text-danger mb-0">{{ total_hoy }}</h2>
-                    <small class="text-muted">Muestras para HOY</small>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card border-warning h-100">
-                <div class="card-body text-center py-3">
-                    <h2 class="text-warning mb-0">{{ total_vencidas }}</h2>
-                    <small class="text-muted">Muestras Vencidas</small>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card border-primary h-100">
-                <div class="card-body text-center py-3">
-                    <h2 class="text-primary mb-0">{{ total_obras }}</h2>
-                    <small class="text-muted">Obras con Muestras</small>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card border-secondary h-100">
-                <div class="card-body text-center py-3">
-                    <h2 class="text-secondary mb-0">{{ fecha_hoy|date:"d/m/Y" }}</h2>
-                    <small class="text-muted">Fecha Actual</small>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Filtros -->
-    <div class="card mb-4">
-        <div class="card-body py-3">
-            <form method="get" class="row g-2 align-items-end">
-                <div class="col-md-4">
-                    <label class="form-label small">Buscar obra</label>
-                    <input type="text" name="q" class="form-control form-control-sm"
-                           value="{{ busqueda }}" placeholder="Nombre, codigo...">
-                </div>
-                <div class="col-md-4">
-                    <label class="form-label small">Constructora</label>
-                    <select name="constructora" class="form-select form-select-sm">
-                        <option value="">Todas las constructoras</option>
-                        {% for c in constructoras %}
-                        <option value="{{ c.pk }}" {% if constructora_filtro == c.pk|stringformat:"s" %}selected{% endif %}>
-                            {{ c.nombre|truncatechars:40 }}
-                        </option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="col-md-4 text-end">
-                    <button type="submit" class="btn btn-sm btn-primary">
-                        <i class="bi bi-search me-1"></i> Filtrar
-                    </button>
-                    <a href="{% url 'lista_obras_hojas_trabajo' %}" class="btn btn-sm btn-outline-secondary">
-                        Limpiar
-                    </a>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- Lista de obras -->
-    <div class="row">
-        {% for item in obras %}
-        <div class="col-md-6 col-lg-4 mb-4">
-            <div class="card h-100 {% if item.muestras_hoy > 0 %}border-danger{% elif item.muestras_vencidas > 0 %}border-warning{% endif %}">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <div>
-                        <strong>{{ item.obra.codigo_obra }}</strong>
-                    </div>
-                    <div>
-                        {% if item.muestras_hoy > 0 %}
-                        <span class="badge bg-danger" title="Muestras para hoy">
-                            <i class="bi bi-exclamation-triangle me-1"></i>{{ item.muestras_hoy }} HOY
-                        </span>
-                        {% endif %}
-                        {% if item.muestras_vencidas > 0 %}
-                        <span class="badge bg-warning text-dark" title="Muestras vencidas">
-                            {{ item.muestras_vencidas }} vencidas
-                        </span>
-                        {% endif %}
-                    </div>
-                </div>
-                <div class="card-body">
-                    <h6 class="card-title mb-1">{{ item.obra.nombre|truncatechars:40 }}</h6>
-                    <p class="text-muted small mb-3">
-                        <i class="bi bi-building me-1"></i>
-                        {{ item.obra.constructora.nombre|truncatechars:30 }}
-                    </p>
-
-                    <!-- Progreso -->
-                    <div class="mb-3">
-                        <div class="d-flex justify-content-between mb-1">
-                            <small>Progreso de ensayos</small>
-                            <small>{{ item.completadas }}/{{ item.total_muestras }}</small>
-                        </div>
-                        <div class="progress" style="height: 8px;">
-                            <div class="progress-bar
-                                {% if item.progreso == 100 %}bg-success
-                                {% elif item.progreso > 0 %}bg-primary
-                                {% else %}bg-secondary{% endif %}"
-                                 style="width: {{ item.progreso }}%">
+        {% if obras %}
+        <div class="table-responsive">
+            <table class="inf-table">
+                <thead>
+                    <tr>
+                        <th scope="col" style="width: 120px;">Código</th>
+                        <th scope="col">Obra</th>
+                        <th scope="col" class="ht-col-num">Hoy</th>
+                        <th scope="col" class="ht-col-num">Vencidas</th>
+                        <th scope="col" class="ht-col-num ht-ocultable">Pendientes</th>
+                        <th scope="col" class="ht-col-prox ht-ocultable">Próxima falla</th>
+                        <th scope="col" class="ht-col-avance">Avance</th>
+                        <th scope="col" class="inf-acc"><span class="visually-hidden">Abrir</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in obras %}
+                    {% ifchanged item.obra.constructora_id %}
+                    <tr class="inf-mes">
+                        <td colspan="8"><span class="cod">{{ item.obra.constructora.codigo }}</span>{{ item.obra.constructora.nombre }}</td>
+                    </tr>
+                    {% endifchanged %}
+                    <tr class="inf-row" data-href="{% url 'hoja_trabajo_obra' item.obra.pk %}">
+                        <td><span class="inf-num ot">{{ item.obra.codigo_obra }}</span></td>
+                        <td>
+                            <a href="{% url 'hoja_trabajo_obra' item.obra.pk %}" class="inf-nombre">{{ item.obra.nombre }}</a>
+                        </td>
+                        <td class="ht-col-num">
+                            <span class="ht-cifra {% if item.muestras_hoy %}hoy{% else %}cero{% endif %}"
+                                  title="Muestras que fallan hoy">{{ item.muestras_hoy }}</span>
+                        </td>
+                        <td class="ht-col-num">
+                            <span class="ht-cifra {% if item.muestras_vencidas %}vencida{% else %}cero{% endif %}"
+                                  title="Muestras pendientes con la fecha de falla pasada">{{ item.muestras_vencidas }}</span>
+                        </td>
+                        <td class="ht-col-num ht-ocultable">
+                            <span class="inf-cifra {% if not item.pendientes %}cero{% endif %}">{{ item.pendientes }}</span>
+                        </td>
+                        <td class="ht-col-prox ht-ocultable">
+                            {% if item.proxima %}<span class="inf-fecha">{{ item.proxima|date:"d/m/Y" }}</span>
+                            {% else %}<span class="inf-cifra cero">—</span>{% endif %}
+                        </td>
+                        <td class="ht-col-avance">
+                            <div class="ht-avance" title="{{ item.completadas }} de {{ item.total_muestras }} muestras ensayadas">
+                                <span class="ht-barra {% if item.progreso == 100 %}lista{% endif %}"><i style="width: {{ item.progreso }}%"></i></span>
+                                {% if item.progreso == 100 %}<span class="ht-lista">Terminada</span>
+                                {% else %}<span class="txt">{{ item.completadas }}/{{ item.total_muestras }}</span>{% endif %}
                             </div>
-                        </div>
-                    </div>
-
-                    <!-- Stats -->
-                    <div class="row text-center small">
-                        <div class="col-4">
-                            <div class="text-muted">Total</div>
-                            <strong>{{ item.total_muestras }}</strong>
-                        </div>
-                        <div class="col-4">
-                            <div class="text-muted">Pendientes</div>
-                            <strong class="text-warning">{{ item.pendientes }}</strong>
-                        </div>
-                        <div class="col-4">
-                            <div class="text-muted">Completadas</div>
-                            <strong class="text-success">{{ item.completadas }}</strong>
-                        </div>
-                    </div>
-                </div>
-                <div class="card-footer bg-transparent">
-                    <a href="{% url 'hoja_trabajo_obra' item.obra.pk %}"
-                       class="btn btn-primary btn-sm w-100">
-                        <i class="bi bi-clipboard2-data me-2"></i>
-                        Abrir Hoja de Trabajo
-                    </a>
-                </div>
-            </div>
+                        </td>
+                        <td class="inf-acc">
+                            <a href="{% url 'hoja_trabajo_obra' item.obra.pk %}" class="inf-open"
+                               aria-label="Abrir la hoja de trabajo de {{ item.obra.nombre }}">
+                                <span class="txt">Abrir hoja</span><i class="bi bi-arrow-right" aria-hidden="true"></i>
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
         </div>
-        {% empty %}
-        <div class="col-12">
-            <div class="card">
-                <div class="card-body text-center py-5">
-                    <i class="bi bi-inbox fs-1 text-muted d-block mb-3"></i>
-                    <p class="text-muted mb-0">
-                        No hay obras con hojas de trabajo.
-                    </p>
-                    <p class="text-muted small">
-                        Las hojas de trabajo se crean automaticamente cuando una remision es completada por el cliente.
-                    </p>
-                </div>
-            </div>
+        <div class="inf-foot">
+            <span>
+                {{ obras.paginator.count }} obra{{ obras.paginator.count|pluralize }}{% if busqueda or ver %} con estos filtros{% endif %}
+            </span>
+            {% if obras.has_other_pages %}
+            <nav class="inf-pages" aria-label="Páginas">
+                {% if obras.has_previous %}
+                <a href="?page={{ obras.previous_page_number }}{% if ver %}&ver={{ ver }}{% endif %}{% if busqueda %}&q={{ busqueda|urlencode }}{% endif %}" aria-label="Anterior"><i class="bi bi-chevron-left"></i></a>
+                {% endif %}
+                <span class="actual">{{ obras.number }}</span>
+                <span>de {{ obras.paginator.num_pages }}</span>
+                {% if obras.has_next %}
+                <a href="?page={{ obras.next_page_number }}{% if ver %}&ver={{ ver }}{% endif %}{% if busqueda %}&q={{ busqueda|urlencode }}{% endif %}" aria-label="Siguiente"><i class="bi bi-chevron-right"></i></a>
+                {% endif %}
+            </nav>
+            {% endif %}
         </div>
-        {% endfor %}
-    </div>
-
-    <!-- Paginacion -->
-    {% if obras.has_other_pages %}
-    <nav class="mt-4">
-        <ul class="pagination justify-content-center">
-            {% if obras.has_previous %}
-            <li class="page-item">
-                <a class="page-link" href="?page={{ obras.previous_page_number }}{% if busqueda %}&q={{ busqueda }}{% endif %}{% if constructora_filtro %}&constructora={{ constructora_filtro }}{% endif %}">
-                    Anterior
-                </a>
-            </li>
+        {% else %}
+        <div class="inf-empty">
+            <i class="bi bi-clipboard2-data" aria-hidden="true"></i>
+            {% if busqueda or ver %}
+            <p>Ninguna obra coincide con estos filtros.</p>
+            <a href="{% url 'lista_obras_hojas_trabajo' %}" class="btn btn-sm btn-outline-secondary">Ver todas las obras</a>
+            {% else %}
+            <p>Todavía no hay hojas de trabajo.<br>
+               Se crean solas cuando llega una remisión con cilindros de concreto, grouting o mortero.</p>
             {% endif %}
-
-            <li class="page-item disabled">
-                <span class="page-link">
-                    Pagina {{ obras.number }} de {{ obras.paginator.num_pages }}
-                </span>
-            </li>
-
-            {% if obras.has_next %}
-            <li class="page-item">
-                <a class="page-link" href="?page={{ obras.next_page_number }}{% if busqueda %}&q={{ busqueda }}{% endif %}{% if constructora_filtro %}&constructora={{ constructora_filtro }}{% endif %}">
-                    Siguiente
-                </a>
-            </li>
-            {% endif %}
-        </ul>
-    </nav>
-    {% endif %}
+        </div>
+        {% endif %}
+    </section>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    // Toda la fila abre la hoja (el enlace sigue ahí para teclado y "abrir en pestaña nueva")
+    document.querySelectorAll('.inf-row[data-href]').forEach(function (fila) {
+        fila.addEventListener('click', function (e) {
+            if (e.target.closest('a, button, input')) return;
+            window.location.href = fila.dataset.href;
+        });
+    });
+</script>
 {% endblock %}

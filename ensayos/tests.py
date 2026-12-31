@@ -354,8 +354,30 @@ class EnsayosDelDiaTests(TestCase):
         self.assertContains(r, 'class="fila-hoy"', count=2)       # las 2 que fallan hoy
         self.assertContains(r, 'class="fila-vencida"', count=1)
 
+    def test_lista_de_hojas_de_trabajo(self):
+        from core.models import Obra
+        from solicitudes.models import RemisionMuestras
+        from ensayos.models import HojaTrabajo
+        otra = Obra.objects.create(nombre='OBRA QUIETA', codigo_obra='BUC90-2', constructora=self.obra.constructora)
+        HojaTrabajo.objects.create(remision=RemisionMuestras.objects.create(
+            obra=otra, orden_trabajo=78, solicitado_por=self.staff, estado='completada'))
+        self.client.force_login(self.staff)
+        url = reverse('lista_obras_hojas_trabajo')
+        r = self.client.get(url)
+        self.assertEqual(r.status_code, 200)
+        item = next(i for i in r.context['obras'] if i['obra'] == self.obra)
+        self.assertEqual((item['total_muestras'], item['muestras_hoy'], item['muestras_vencidas'], item['pendientes']),
+                         (6, 2, 1, 6))
+        self.assertEqual((r.context['total_obras'], r.context['total_hoy'], r.context['total_vencidas']), (2, 2, 1))
+        self.assertEqual({p['clave']: p['n'] for p in r.context['pestanas']},
+                         {'': 2, 'hoy': 1, 'vencidas': 1, 'pendientes': 1, 'terminadas': 0})
+        self.assertContains(r, 'CONSTRUCTORA PRUEBA', count=1)     # una fila de grupo para las dos obras
+        self.assertEqual([i['obra'] for i in self.client.get(url, {'ver': 'hoy'}).context['obras']], [self.obra])
+        self.assertEqual([i['obra'] for i in self.client.get(url, {'q': 'quieta'}).context['obras']], [otra])
+        self.assertEqual(len(self.client.get(url, {'q': 'nada que ver'}).context['obras']), 0)
+
     def test_solo_staff(self):
         from users.models import UsuarioBase
-        cliente =UsuarioBase.objects.create_user('cli', password='x', es_cliente=True)
+        cliente = UsuarioBase.objects.create_user('cli', password='x', es_cliente=True)
         self.client.force_login(cliente)
         self.assertEqual(self.client.get(reverse('muestras_para_hoy')).status_code, 302)
